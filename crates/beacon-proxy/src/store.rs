@@ -46,6 +46,7 @@ impl TrafficStore {
         let _ = fs::create_dir_all(dir);
         let conn = Connection::open(dir.join("traffic.db"))
             .map_err(|e| format!("Failed to open traffic.db: {e}"))?;
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(10));
         let store = Self {
             conn: Mutex::new(conn),
         };
@@ -58,6 +59,7 @@ impl TrafficStore {
             .lock()
             .execute_batch(
                 "
+                PRAGMA busy_timeout = 10000;
                 PRAGMA journal_mode = WAL;
                 CREATE TABLE IF NOT EXISTS exchanges (
                     id TEXT PRIMARY KEY,

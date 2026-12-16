@@ -94,6 +94,7 @@ impl SecStore {
         let db_path = dir.join("security.db");
         let conn = Connection::open(&db_path)
             .map_err(|e| format!("Failed to open security.db: {e}"))?;
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(10));
         let store = Self {
             conn: Mutex::new(conn),
         };
@@ -105,6 +106,7 @@ impl SecStore {
         let conn = self.conn.lock();
         conn.execute_batch(
             "
+            PRAGMA busy_timeout = 10000;
             PRAGMA journal_mode = WAL;
             CREATE TABLE IF NOT EXISTS sec_tasks (
                 id TEXT PRIMARY KEY,
