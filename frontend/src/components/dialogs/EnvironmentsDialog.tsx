@@ -134,18 +134,26 @@ export function EnvironmentsDialog({ open, onOpenChange, project, activeEnvId, o
   }
 
   const handleSave = () => {
-    const cleaned = envs.map((env, index) => ({
-      ...env,
-      name: (env.name || '').trim() || `Environment ${index + 1}`,
-      base_url: (env.base_url || '').trim(),
-      variables: env.variables || {},
-    }))
+    const cleaned = envs.map((env, index) => {
+      const cleanVars: Record<string, string> = {}
+      for (const [k, v] of Object.entries(env.variables || {})) {
+        const trimmedKey = k.trim()
+        if (!trimmedKey) continue
+        cleanVars[trimmedKey] = v == null ? '' : String(v)
+      }
+      return {
+        ...env,
+        name: (env.name || '').trim() || `Environment ${index + 1}`,
+        base_url: (env.base_url || '').trim(),
+        variables: cleanVars,
+      }
+    })
     void onSave(cleaned, selectedActiveId)
   }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[760px]">
+      <DialogContent className="sm:max-w-[780px] max-h-[85vh] flex flex-col">
         <DialogHeader>
           <div className="flex flex-col gap-2 pr-8 sm:flex-row sm:items-center sm:justify-between">
             <DialogTitle>Environments — {project?.name}</DialogTitle>
@@ -174,7 +182,7 @@ export function EnvironmentsDialog({ open, onOpenChange, project, activeEnvId, o
           </div>
         </DialogHeader>
 
-        <div className="flex min-h-[340px] flex-col gap-4 py-1 sm:flex-row">
+        <div className="flex flex-1 min-h-[340px] overflow-hidden flex-col gap-4 py-1 sm:flex-row">
           {/* Master: environment list */}
           <div className="flex max-h-44 w-full shrink-0 flex-col border-b border-border pb-3 sm:max-h-none sm:w-48 sm:border-b-0 sm:border-r sm:pb-0 sm:pr-3">
             <div className="flex-1 overflow-auto space-y-1">
@@ -219,7 +227,7 @@ export function EnvironmentsDialog({ open, onOpenChange, project, activeEnvId, o
           </div>
 
           {/* Detail: selected environment */}
-          <div className="flex-1 min-w-0">
+          <div className="flex-1 min-w-0 overflow-y-auto pr-1">
             {!current ? (
               <div className="h-full flex items-center justify-center text-sm text-muted-foreground">
                 Add an environment to get started.
@@ -231,6 +239,9 @@ export function EnvironmentsDialog({ open, onOpenChange, project, activeEnvId, o
                     <Label htmlFor="env-name-input" className="text-xs">Name</Label>
                     <Input
                       id="env-name-input"
+                      autoComplete="off"
+                      spellCheck={false}
+                      data-1p-ignore="true"
                       value={current.name ?? ''}
                       onChange={(e) => patch({ name: e.target.value })}
                       placeholder="Local / Staging / Production"
@@ -258,6 +269,9 @@ export function EnvironmentsDialog({ open, onOpenChange, project, activeEnvId, o
                   <Label htmlFor="env-base-url-input" className="text-xs">Base URL</Label>
                   <Input
                     id="env-base-url-input"
+                    autoComplete="off"
+                    spellCheck={false}
+                    data-1p-ignore="true"
                     value={current.base_url ?? ''}
                     onChange={(e) => patch({ base_url: e.target.value })}
                     className="h-8 mt-1 font-mono text-xs"
@@ -277,6 +291,7 @@ export function EnvironmentsDialog({ open, onOpenChange, project, activeEnvId, o
                   </Label>
                   <div className="mt-1.5">
                     <KVEditor
+                      key={current.id}
                       data={current.variables || {}}
                       onChange={(vars) => patch({ variables: vars })}
                       maskSensitive

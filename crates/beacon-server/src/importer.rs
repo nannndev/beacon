@@ -225,7 +225,7 @@ fn beacon_node(node: &Value, warnings: &mut Vec<String>) -> R<Value> {
         req["target_type"] = node["target_type"].clone();
     }
     // Rust-only fields Beacon itself exports; keep them on round-trip.
-    for k in ["auth", "pre_request_script", "request_options", "mock_response", "ws_message", "ws_message_type", "description"] {
+    for k in ["auth", "pre_request_script", "post_request_script", "request_options", "mock_response", "ws_message", "ws_message_type", "description"] {
         if truthy(node.get(k)) {
             req[k] = node[k].clone();
         }

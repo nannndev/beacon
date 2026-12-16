@@ -277,11 +277,11 @@ fn postman_project(data: &Map<String, Value>, warnings: &mut Vec<String>) -> Res
             _ => String::new(),
         };
         let mut headers = header_list(req.get("header"), "key");
-        apply_postman_auth(&mut headers, req.get("auth").or(inherited_auth), warnings);
+        let auth_spec = apply_postman_auth(&mut headers, req.get("auth").or(inherited_auth), warnings);
         let (payload, payload_type) = postman_body(req.get("body"), warnings, node.get("name").and_then(|v| v.as_str()).unwrap_or("Request"));
         *scripts += req.get("event").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
         let headers_val = json!(headers);
-        Ok(Some(request(
+        Ok(Some(attach_auth(request(
             node.get("name").and_then(|v| v.as_str()),
             Some(&json!(url)),
             req.get("method").and_then(|v| v.as_str()),
@@ -292,7 +292,7 @@ fn postman_project(data: &Map<String, Value>, warnings: &mut Vec<String>) -> Res
             None,
             None,
             None,
-        )?))
+        )?, auth_spec)))
     }
 
     let mut items = Vec::new();
@@ -398,11 +398,47 @@ fn postman_body(body: Option<&Value>, warnings: &mut Vec<String>, name: &str) ->
     }
 }
 
-fn apply_postman_auth(headers: &mut Map<String, Value>, auth: Option<&Value>, warnings: &mut Vec<String>) {
-    let Some(auth) = auth.and_then(|v| v.as_object()) else { return };
+fn auth_text(values: &HashMap<String, Value>, key: &str) -> String {
+    values.get(key).and_then(|v| v.as_str()).unwrap_or("").trim().to_string()
+}
+
+fn oauth_auth(grant: &str, token_url: &str, auth_url: &str, client_id: &str, client_secret: &str, scope: &str) -> Value {
+    let mut spec = Map::new();
+    spec.insert("type".into(), json!("oauth2"));
+    spec.insert("grant".into(), json!(grant));
+    spec.insert("token_var".into(), json!("access_token"));
+    for (key, value) in [("token_url", token_url), ("auth_url", auth_url), ("client_id", client_id), ("client_secret", client_secret), ("scope", scope)] {
+        if !value.is_empty() {
+            spec.insert(key.into(), json!(value));
+        }
+    }
+    Value::Object(spec)
+}
+
+fn flow_scope(flow: &Map<String, Value>, required: &str) -> String {
+    if !required.is_empty() {
+        return required.to_string();
+    }
+    flow.get("scopes")
+        .and_then(|v| v.as_object())
+        .map(|scopes| scopes.keys().cloned().collect::<Vec<_>>().join(" "))
+        .unwrap_or_default()
+}
+
+fn attach_auth(mut node: Value, auth: Option<Value>) -> Value {
+    if let (Some(auth), Some(obj)) = (auth, node.as_object_mut()) {
+        obj.insert("auth".to_string(), auth);
+    }
+    node
+}
+
+/// Bearer, API key, and basic stay headers. OAuth 2.0 becomes structured auth
+/// when the collection has a token URL and client ID. Returns that auth spec.
+fn apply_postman_auth(headers: &mut Map<String, Value>, auth: Option<&Value>, warnings: &mut Vec<String>) -> Option<Value> {
+    let Some(auth) = auth.and_then(|v| v.as_object()) else { return None };
     let kind = auth.get("type").and_then(|v| v.as_str()).unwrap_or("");
     if kind.is_empty() || kind == "noauth" {
-        return;
+        return None;
     }
     let mut values: HashMap<String, Value> = HashMap::new();
     if let Some(arr) = auth.get(kind).and_then(|v| v.as_array()) {
@@ -416,6 +452,7 @@ fn apply_postman_auth(headers: &mut Map<String, Value>, auth: Option<&Value>, wa
         "bearer" => {
             let token = values.get("token").and_then(|v| v.as_str()).unwrap_or("{{access_token}}");
             headers.entry("Authorization".to_string()).or_insert(json!(format!("Bearer {token}")));
+            None
         }
         "apikey" => {
             if values.get("in").and_then(|v| v.as_str()) == Some("header") {
@@ -425,12 +462,40 @@ fn apply_postman_auth(headers: &mut Map<String, Value>, auth: Option<&Value>, wa
             } else {
                 warnings.push("A Postman API key stored in query parameters needs manual review.".into());
             }
+            None
         }
         "basic" => {
             headers.entry("Authorization".to_string()).or_insert(json!("Basic {{basic_auth}}"));
             warnings.push("Basic auth credentials were replaced with {{basic_auth}} to avoid embedding secrets.".into());
+            None
         }
-        other => warnings.push(format!("Postman auth type '{other}' is not converted automatically.")),
+        "oauth2" => {
+            let token_url = auth_text(&values, "accessTokenUrl");
+            let client_id = auth_text(&values, "clientId");
+            if token_url.is_empty() || client_id.is_empty() {
+                let token = values.get("accessToken").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("{{access_token}}");
+                headers.entry("Authorization".to_string()).or_insert(json!(format!("Bearer {token}")));
+                warnings.push("Postman OAuth had no token URL and client ID, so it was imported as a bearer token.".into());
+                return None;
+            }
+            let grant_raw = auth_text(&values, "grant_type");
+            let grant = if grant_raw == "client_credentials" { "client_credentials" } else { "authorization_code" };
+            if grant_raw == "password" || grant_raw == "implicit" {
+                warnings.push(format!("Postman OAuth grant '{grant_raw}' was imported as {grant}. Beacon runs client credentials and authorization code."));
+            }
+            if values.get("addTokenTo").and_then(|v| v.as_str()) == Some("queryParams") {
+                warnings.push("Postman OAuth was set to add the token as a query parameter. Beacon sends it as an Authorization header.".into());
+            }
+            let secret = auth_text(&values, "clientSecret");
+            if !secret.is_empty() && !secret.starts_with("{{") {
+                warnings.push("OAuth client secret was copied onto the request.".into());
+            }
+            Some(oauth_auth(grant, &token_url, &auth_text(&values, "authUrl"), &client_id, &secret, &auth_text(&values, "scope")))
+        }
+        other => {
+            warnings.push(format!("Postman auth type '{other}' is not converted automatically."));
+            None
+        }
     }
 }
 
@@ -470,7 +535,7 @@ fn openapi_project(data: &Map<String, Value>, warnings: &mut Vec<String>, swagge
                 let (url, headers) = openapi_parameters(path, &parameters, data);
                 let (payload, payload_type) = openapi_body(operation, &parameters, data, swagger);
                 let mut headers = headers;
-                openapi_security(&mut headers, operation.get("security").or(data.get("security")), &schemes, warnings);
+                let auth_spec = openapi_security(&mut headers, operation.get("security").or(data.get("security")), &schemes, warnings);
                 let name = operation
                     .get("summary")
                     .and_then(|v| v.as_str())
@@ -478,7 +543,7 @@ fn openapi_project(data: &Map<String, Value>, warnings: &mut Vec<String>, swagge
                 let default_name = format!("{} {}", method.to_uppercase(), path);
                 let name = name.unwrap_or(&default_name);
                 let headers_val = json!(headers);
-                let req = request(
+                let req = attach_auth(request(
                     Some(name),
                     Some(&json!(url)),
                     Some(method),
@@ -489,7 +554,7 @@ fn openapi_project(data: &Map<String, Value>, warnings: &mut Vec<String>, swagge
                     None,
                     None,
                     None,
-                )?;
+                )?, auth_spec);
                 let tags = operation.get("tags").and_then(|v| v.as_array()).cloned().unwrap_or_default();
                 if let Some(tag) = tags.first().and_then(|v| v.as_str()) {
                     if let Some(entry) = by_tag.iter_mut().find(|(t, _)| t == tag) {
@@ -625,24 +690,71 @@ fn openapi_body(operation: &Map<String, Value>, parameters: &[&Map<String, Value
     (if payload.is_null() { json!({}) } else { payload }, "json".into())
 }
 
-fn openapi_security(headers: &mut Map<String, Value>, security: Option<&Value>, schemes: &Map<String, Value>, warnings: &mut Vec<String>) {
-    let Some(security) = security.and_then(|v| v.as_array()) else { return };
-    let Some(first) = security.first().and_then(|v| v.as_object()) else { return };
-    let Some(name) = first.keys().next() else { return };
+fn openapi_oauth(scheme: &Map<String, Value>, required_scopes: &str, name: &str, warnings: &mut Vec<String>) -> Value {
+    if let Some(flows) = scheme.get("flows").and_then(|v| v.as_object()) {
+        if let Some(flow) = flows.get("clientCredentials").and_then(|v| v.as_object()) {
+            let token_url = flow.get("tokenUrl").and_then(|v| v.as_str()).unwrap_or("");
+            return oauth_auth("client_credentials", token_url, "", "", "", &flow_scope(flow, required_scopes));
+        }
+        if let Some(flow) = flows.get("authorizationCode").and_then(|v| v.as_object()) {
+            let token_url = flow.get("tokenUrl").and_then(|v| v.as_str()).unwrap_or("");
+            let auth_url = flow.get("authorizationUrl").and_then(|v| v.as_str()).unwrap_or("");
+            return oauth_auth("authorization_code", token_url, auth_url, "", "", &flow_scope(flow, required_scopes));
+        }
+        warnings.push(format!("OAuth scheme '{name}' uses a grant Beacon does not run. It was imported as authorization code."));
+        let flow = flows.values().find_map(|v| v.as_object());
+        let token_url = flow.and_then(|f| f.get("tokenUrl")).and_then(|v| v.as_str()).unwrap_or("");
+        let auth_url = flow.and_then(|f| f.get("authorizationUrl")).and_then(|v| v.as_str()).unwrap_or("");
+        let scope = flow.map(|f| flow_scope(f, required_scopes)).unwrap_or_default();
+        return oauth_auth("authorization_code", token_url, auth_url, "", "", &scope);
+    }
+    let flow_name = scheme.get("flow").and_then(|v| v.as_str()).unwrap_or("");
+    let token_url = scheme.get("tokenUrl").and_then(|v| v.as_str()).unwrap_or("");
+    let auth_url = scheme.get("authorizationUrl").and_then(|v| v.as_str()).unwrap_or("");
+    let scope = flow_scope(scheme, required_scopes);
+    match flow_name {
+        "application" => oauth_auth("client_credentials", token_url, "", "", "", &scope),
+        "accessCode" => oauth_auth("authorization_code", token_url, auth_url, "", "", &scope),
+        _ => {
+            if !flow_name.is_empty() && flow_name != "accessCode" {
+                warnings.push(format!("OAuth scheme '{name}' uses the '{flow_name}' flow. Beacon runs client credentials and authorization code."));
+            }
+            oauth_auth("authorization_code", token_url, auth_url, "", "", &scope)
+        }
+    }
+}
+
+fn openapi_security(headers: &mut Map<String, Value>, security: Option<&Value>, schemes: &Map<String, Value>, warnings: &mut Vec<String>) -> Option<Value> {
+    let Some(security) = security.and_then(|v| v.as_array()) else { return None };
+    let Some(first) = security.first().and_then(|v| v.as_object()) else { return None };
+    let Some(name) = first.keys().next() else { return None };
+    let required_scopes = first
+        .get(name)
+        .and_then(|v| v.as_array())
+        .map(|scopes| scopes.iter().filter_map(|s| s.as_str()).collect::<Vec<_>>().join(" "))
+        .unwrap_or_default();
     let scheme = schemes.get(name).and_then(|v| v.as_object());
     let kind = scheme.and_then(|s| s.get("type")).and_then(|v| v.as_str()).unwrap_or("");
     match kind {
         "http" if scheme.and_then(|s| s.get("scheme")).and_then(|v| v.as_str()) == Some("bearer") => {
             headers.entry("Authorization".to_string()).or_insert(json!("Bearer {{access_token}}"));
+            None
         }
         "apiKey" if scheme.and_then(|s| s.get("in")).and_then(|v| v.as_str()) == Some("header") => {
             let header_name = scheme.and_then(|s| s.get("name")).and_then(|v| v.as_str()).unwrap_or("X-API-Key").to_string();
             headers.entry(header_name).or_insert(json!("{{api_key}}"));
+            None
         }
-        "oauth2" | "openIdConnect" => {
-            headers.entry("Authorization".to_string()).or_insert(json!("Bearer {{access_token}}"));
+        "oauth2" => scheme.map(|s| openapi_oauth(s, &required_scopes, name, warnings)),
+        "openIdConnect" => {
+            let url = scheme.and_then(|s| s.get("openIdConnectUrl")).and_then(|v| v.as_str()).unwrap_or("");
+            warnings.push(format!("OpenID Connect '{name}' ({url}) was imported as OAuth 2.0. Fill in the token URL; the discovery document is not fetched."));
+            Some(oauth_auth("authorization_code", "", "", "", "", &required_scopes))
         }
-        _ => warnings.push(format!("Security scheme '{name}' needs manual configuration.")),
+        _ => {
+            warnings.push(format!("Security scheme '{name}' needs manual configuration."));
+            None
+        }
     }
 }
 
@@ -1059,6 +1171,58 @@ mod tests {
         assert_eq!(login["url"], "https://api.test/login");
         assert_eq!(login["payload"]["email"], "a@b.com");
         assert_eq!(login["headers"]["Authorization"], "Bearer {{tkn}}");
+    }
+
+    #[test]
+    fn imports_postman_oauth2_as_structured_auth() {
+        let src = json!({
+            "info": {"name": "OAuth", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+            "item": [{
+                "name": "List",
+                "request": {
+                    "method": "GET",
+                    "url": "https://api.test/items",
+                    "auth": {"type": "oauth2", "oauth2": [
+                        {"key": "grant_type", "value": "client_credentials"},
+                        {"key": "accessTokenUrl", "value": "https://auth.test/token"},
+                        {"key": "clientId", "value": "cid"},
+                        {"key": "clientSecret", "value": "{{client_secret}}"},
+                        {"key": "scope", "value": "read"}
+                    ]}
+                }
+            }]
+        });
+        let out = normalize(&src).unwrap();
+        let req = &out.items[0];
+        assert!(req["headers"].get("Authorization").is_none());
+        assert_eq!(req["auth"]["type"], "oauth2");
+        assert_eq!(req["auth"]["grant"], "client_credentials");
+        assert_eq!(req["auth"]["token_url"], "https://auth.test/token");
+        assert_eq!(req["auth"]["client_id"], "cid");
+        assert_eq!(req["auth"]["scope"], "read");
+    }
+
+    #[test]
+    fn imports_openapi_oauth2_instead_of_a_bearer_header() {
+        let src = json!({
+            "openapi": "3.0.0",
+            "info": {"title": "Pets"},
+            "components": {"securitySchemes": {"pet": {
+                "type": "oauth2",
+                "flows": {"clientCredentials": {
+                    "tokenUrl": "https://auth.test/token",
+                    "scopes": {"read:pets": "read"}
+                }}
+            }}},
+            "security": [{"pet": ["read:pets"]}],
+            "paths": {"/pets": {"get": {"summary": "List pets"}}}
+        });
+        let out = normalize(&src).unwrap();
+        let req = &out.items[0];
+        assert!(req["headers"].get("Authorization").is_none());
+        assert_eq!(req["auth"]["grant"], "client_credentials");
+        assert_eq!(req["auth"]["token_url"], "https://auth.test/token");
+        assert_eq!(req["auth"]["scope"], "read:pets");
     }
 
     #[test]

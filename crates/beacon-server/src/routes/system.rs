@@ -21,7 +21,10 @@ pub async fn system_info() -> Json<Value> {
             "project.git.diff.v1",
             "project.git.branches.v1",
             "project.git.compare.v1",
-            "ai.gateway.v1"
+            "ai.gateway.v1",
+            "oauth.v1",
+            "mock.v1",
+            "sends.v1"
         ]
     }))
 }

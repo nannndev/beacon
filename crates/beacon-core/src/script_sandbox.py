@@ -128,17 +128,37 @@ class _HeadersProxy:
     def __repr__(self):
         return repr(self._headers)
 
+class _ResponseView:
+    """Read-only view of the HTTP response for post-request scripts.
+
+    beacon.response.status  → int
+    beacon.response.body    → str
+    beacon.response.json    → parsed JSON or None
+    beacon.response.headers → dict-like
+    """
+    def __init__(self, data: dict):
+        self.status = int(data.get("status") or 0)
+        body = data.get("body")
+        self.body = body if isinstance(body, str) else ("" if body is None else json.dumps(body))
+        self.json = data.get("json")
+        headers = data.get("headers") if isinstance(data.get("headers"), dict) else {}
+        self.headers = _HeadersProxy(headers)
+
+
 class PreRequestProxy:
-    """The `beacon` object exposed to pre-request scripts.
+    """The `beacon` object exposed to scripts.
 
     beacon.request     → _RequestProxy (mutable)
     beacon.environment → _EnvProxy (read/write variables)
     beacon.variables   → _EnvProxy (alias for environment)
+    beacon.response    → _ResponseView, or None before the request is sent
     """
     def __init__(self, request_data: dict, variables: dict):
         self.request = _RequestProxy(request_data)
         self.environment = _EnvProxy(variables)
         self.variables = self.environment  # alias
+        response = request_data.get("response")
+        self.response = _ResponseView(response) if isinstance(response, dict) else None
 
 class _ScriptTimeout(BaseException):
     """Raised from the trace hook. A BaseException so a script's own

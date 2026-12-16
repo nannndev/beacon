@@ -88,6 +88,8 @@ impl AppState {
         let gateway = GatewayEngine::new(gw_store);
         let history = Arc::new(History::open(data_dir.join("history.db")));
         let sharing = Arc::new(SharingService::new(data_dir));
+        beacon_core::cookies::set_store_path(data_dir.join("cookies.json"));
+        crate::sends::set_path(data_dir.join("sends.json"));
 
         Self {
             store: Arc::new(RwLock::new(store)),

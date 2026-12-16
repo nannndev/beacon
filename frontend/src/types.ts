@@ -6,7 +6,7 @@ export interface RunConfig {
 }
 
 export interface EndpointAuth {
-  type: 'none' | 'inherit' | 'bearer' | 'basic' | 'apikey' | 'custom'
+  type: 'none' | 'inherit' | 'bearer' | 'basic' | 'apikey' | 'custom' | 'oauth2'
   /** bearer / apikey / custom */
   token?: string
   value?: string
@@ -17,6 +17,21 @@ export interface EndpointAuth {
   /** basic */
   username?: string
   password?: string
+  /** oauth2 */
+  grant?: 'client_credentials' | 'authorization_code'
+  token_url?: string
+  auth_url?: string
+  client_id?: string
+  client_secret?: string
+  scope?: string
+  token_var?: string
+}
+
+export interface MockExample {
+  name: string
+  status: number
+  headers: Record<string, string>
+  body: string
 }
 
 export interface MockResponse {
@@ -24,6 +39,9 @@ export interface MockResponse {
   status: number
   headers: Record<string, string>
   body: string
+  /** Saved responses for this path. The mock serves `examples[active]`. */
+  examples?: MockExample[]
+  active?: number
 }
 
 /** Per-endpoint transport settings. Only non-default values are stored. */
@@ -36,6 +54,10 @@ export interface RequestOptions {
   verify_ssl?: boolean
   /** Proxy URL for HTTP(S); may contain `{{variables}}`. */
   proxy?: string
+  /** PEM certificate file for mutual TLS. May contain `{{variables}}`. */
+  client_cert?: string
+  /** PEM PKCS#8 private key file. May contain `{{variables}}`. */
+  client_key?: string
 }
 
 export interface Endpoint {
@@ -52,6 +74,7 @@ export interface Endpoint {
   ws_message?: string
   ws_message_type?: 'text' | 'binary'
   pre_request_script?: string
+  post_request_script?: string
   graphql_query?: string
   graphql_variables?: string
   extractors?: Record<string, string>

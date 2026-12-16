@@ -6,6 +6,20 @@ tags and installers published in [GitHub Releases](https://github.com/nannndev/b
 
 ::: v-pre
 
+## [0.13.0] - 2026-12-16
+
+### Added
+
+- **Scoped Security Audits (`beacon-sec`)**: Run multi-round autonomous security audits against your APIs with strict host scope boundaries, private-IP blocking, human-in-the-loop mutation approvals, SHA-256 content-addressed evidence receipts, interactive SVG Asset & Exploration graphs, recon ingestion (Nuclei, Subfinder, Nmap, URL lists), retesting, webhook notifications, and Markdown/CSV exports.
+- **HTTP/HTTPS MITM & SOCKS5 Capture Proxy (`beacon-proxy`)**: Embedded capture proxy (`:8888`) with automatic persistent Root CA certificate generation (`/proxy/ca.crt`), live HTTPS MITM inspection, optional LAN listening, RFC 1928 SOCKS5 proxy (`:1080`), full-body traffic search, request/response rewrite rules, HAR 1.2 export, one-click self-test capture, and Save to Workspace.
+- **Beacon AI Security & Proxy Tools**: 6 new tools (`beacon_security_audit`, `beacon_security_status`, `beacon_security_findings`, `beacon_proxy_inspect`, `beacon_proxy_control`, `beacon_proxy_add_rule`) so Beacon AI can launch audits, review findings, inspect captured traffic, and inject rewrite rules from chat.
+- **Security Page & Project Picker**: New `/security` workspace view with project/environment/endpoint selection, goal presets, master-detail findings & graph inspector, and Setup & CA modal.
+
+### Fixed
+
+- **Environment Editor input reliability**: Fixed key/value field clearing, stale closures during rapid typing, browser autofill interference, and modal scrolling in `EnvironmentsDialog` and `KVEditor`.
+- **Duplicate splash screen & Vite dev proxy**: Removed duplicate preloader overlay and fixed `/sec/` proxy routing so `/security` SPA navigation loads cleanly.
+
 ## [0.12.1] - 2026-11-17
 
 ### Added

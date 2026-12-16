@@ -61,6 +61,7 @@ where
             let endpoint_id = endpoint_data.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let mut endpoint: EndpointTest = serde_json::from_value(endpoint_data.clone())
                 .map_err(|e| CliError::new(format!("Invalid endpoint {}: {}", endpoint_id, e)))?;
+            endpoint.inherited_auth = inherited_auth.get(&endpoint_id).cloned().unwrap_or_default();
 
             // Resolve inherited auth into concrete headers, merged over any
             // hand-written header of the same name (a configured auth spec

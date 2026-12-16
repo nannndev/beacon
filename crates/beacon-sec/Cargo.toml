@@ -1,0 +1,21 @@
+[package]
+name = "beacon-sec"
+version = "0.13.0"
+edition = "2021"
+
+[dependencies]
+beacon-core = { path = "../beacon-core" }
+beacon-gateway = { path = "../beacon-gateway" }
+axum = "0.7"
+chrono = "0.4"
+hex = "0.4"
+parking_lot = "0.12"
+regex = "1.10"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+url = "2.5"
+uuid = { version = "1.8", features = ["v4"] }

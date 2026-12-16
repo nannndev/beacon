@@ -23,10 +23,11 @@ import { LoadingScreen } from './components/LoadingScreen'
 import { McpPage } from './pages/McpPage'
 import { CliPage } from './pages/CliPage'
 import { GatewayPage } from './pages/GatewayPage'
+import { SecurityPage } from './pages/SecurityPage'
 import { CommandPalette, type Command } from './components/CommandPalette'
 import { applyThemePref, resolveTheme } from './lib/theme'
 import { track } from './lib/analytics'
-import { FilePlus, FolderPlus, Play, ListVideo, Square, History as HistoryIcon, Plug as PlugIcon, SquareTerminal, Bot as BotIcon, SlidersHorizontal, Globe, Braces, Upload as UploadIcon, Download as DownloadIcon, SunMoon, Eye, BrainCircuit } from 'lucide-react'
+import { FilePlus, FolderPlus, Play, ListVideo, Square, History as HistoryIcon, Plug as PlugIcon, SquareTerminal, Bot as BotIcon, ShieldCheck as ShieldIcon, SlidersHorizontal, Globe, Braces, Upload as UploadIcon, Download as DownloadIcon, SunMoon, Eye, BrainCircuit } from 'lucide-react'
 import { ScenarioMonitor } from './components/ScenarioMonitor'
 import type { TestData } from './components/TestDataPicker'
 import type { CloneRepositoryResult, LinkedProjectImportResult, ScenarioResult, ScenarioRunStatus, SendResponse } from './lib/api'
@@ -35,6 +36,7 @@ import { api } from './lib/api'
 import { toast } from './components/ui/toast'
 import Onboarding from './pages/Onboarding'
 import { hasJsonPlaceholderSample } from './lib/sampleProject'
+import { captureExample } from './lib/mockExamples'
 import { useAppView } from './hooks/useAppView'
 import { HistoryPage } from './pages/HistoryPage'
 import { MODE_DEFAULTS, type ModeParams, type ScenarioParams, type TestMode } from './types/testModes'
@@ -119,7 +121,6 @@ function App() {
   const [scenarioPlan, setScenarioPlan] = useState<{ params: ScenarioParams; startedAt: number } | null>(null)
   const [scenarioEndpoints, setScenarioEndpoints] = useState<Array<{ id: string; name: string; method?: string; targetType?: 'api' | 'web' }>>([])
   const [sampleProjectBusy, setSampleProjectBusy] = useState(false)
-  const [exportingProject, setExportingProject] = useState(false)
   const [showExportDialog, setShowExportDialog] = useState(false)
   const [exportInitialFormat, setExportInitialFormat] = useState<ProjectExportFormat>('html')
   const [sharingStatus, setSharingStatus] = useState<SharingStatus | null>(null)
@@ -852,15 +853,14 @@ function App() {
       bodyStr = res.body
     }
     const contentType = res.headers?.['content-type'] || res.headers?.['Content-Type'] || res.content_type || 'application/json'
-    const newMock = {
-      enabled: true,
+    const newMock = captureExample(endpoint.mock_response, {
       status: res.status || 200,
       headers: {
         'Content-Type': contentType,
         ...(endpoint.mock_response?.headers || {}),
       },
       body: bodyStr,
-    }
+    })
 
     try {
       await api.updateTest(endpoint.id, { ...endpoint, mock_response: newMock })
@@ -1032,6 +1032,7 @@ function App() {
     { id: 'mcp', label: 'Open MCP Server', icon: PlugIcon, keywords: 'ai agent claude cursor', run: () => appView.openMcp() },
     { id: 'beacon-agent', label: 'Open Beacon AI Agent', hint: '⌘J', icon: BrainCircuit, keywords: 'ai agent brain assistant copilot debug chat', run: () => setShowAgent(true) },
     { id: 'gateway', label: 'Open AI Gateway', icon: BotIcon, keywords: 'llm proxy openai anthropic claude code keys', run: () => appView.openGateway() },
+    { id: 'security', label: 'Open Security & Capture Proxy', icon: ShieldIcon, keywords: 'pentest audit findings proxy rewrite har', run: () => appView.openSecurity() },
     { id: 'cli', label: 'Open CLI guide', icon: SquareTerminal, keywords: 'terminal ci github actions headless', run: () => appView.openCli() },
     { id: 'settings', label: 'Open Settings', icon: SlidersHorizontal, keywords: 'preferences config', run: () => setShowSettings(true) },
     { id: 'environments', label: 'Manage environments', icon: Globe, keywords: 'env base url variables', run: () => setShowEnvDialog(true) },
@@ -1139,6 +1140,22 @@ function App() {
     )
   }
 
+  if (appView.view === 'security') {
+    return (
+      <div className="app-surface animate-fade-in h-screen text-foreground">
+        <WorkspaceTraceBackground />
+        <SecurityPage
+          onBack={appView.openWorkspace}
+          defaultTargetUrl={config.base_url || ''}
+          projects={projects}
+          currentProjectId={currentProjectId}
+          currentEndpoints={config.tests || []}
+        />
+        {agentOverlay}
+      </div>
+    )
+  }
+
   if (appView.view === 'cli') {
     return (
       <div className="app-surface animate-fade-in h-screen text-foreground">
@@ -1175,6 +1192,7 @@ function App() {
         onOpenMcp={() => appView.openMcp()}
         onOpenCli={() => appView.openCli()}
         onOpenGateway={() => appView.openGateway()}
+        onOpenSecurity={() => appView.openSecurity()}
         onOpenHistory={() => appView.openHistory()}
         activeView={appView.view}
       />
@@ -1186,11 +1204,6 @@ function App() {
           sharingStatus={sharingStatus}
           onProjectSettings={() => setShowProjectSettings(true)}
           onManageEnv={() => setShowEnvDialog(true)}
-          onImport={() => setShowImportDialog(true)}
-          onExport={() => openExportDialog('beacon')}
-          onPreviewApis={() => openExportDialog('html')}
-          exporting={exportingProject}
-          onOpenMcp={() => appView.openMcp()}
           onOpenAgent={() => setShowAgent(true)}
           onOpenSettings={() => setShowSettings(true)}
           onOpenPalette={() => setShowPalette(true)}
@@ -1263,6 +1276,7 @@ function App() {
                 result={scenarioResult}
                 live={scenarioLive}
                 endpoints={scenarioEndpoints}
+                preview={effectiveTests.map((test) => ({ id: test.id, name: test.name, method: test.method, targetType: test.target_type === 'web' ? 'web' as const : 'api' as const }))}
                 onClear={() => { setScenarioResult(null); setScenarioLive(null); setScenarioPlan(null); setScenarioEndpoints([]) }}
               />
 

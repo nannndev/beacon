@@ -2,16 +2,10 @@ import { Button } from './ui/button'
 import { ThemeToggle } from './ThemeToggle'
 import {
   Settings,
-  Download,
-  Upload,
-  Activity,
-  Plug,
   SlidersHorizontal,
-  Loader2,
   Radio,
   AlertTriangle,
   Database,
-  Eye,
   Search,
   BrainCircuit,
 } from 'lucide-react'
@@ -24,13 +18,8 @@ interface Props {
   sharingStatus?: SharingStatus | null
   onProjectSettings: () => void
   onManageEnv?: () => void
-  onImport: () => void
-  onExport: () => void
-  onPreviewApis?: () => void
   onOpenPalette?: () => void
   onOpenAgent?: () => void
-  exporting?: boolean
-  onOpenMcp: () => void
   onOpenSettings: () => void
 }
 
@@ -40,13 +29,8 @@ export function Header({
   sharingStatus,
   onProjectSettings,
   onManageEnv,
-  onImport,
-  onExport,
-  onPreviewApis,
   onOpenPalette,
   onOpenAgent,
-  exporting = false,
-  onOpenMcp,
   onOpenSettings,
 }: Props) {
   const connectionProblem = ['host_offline', 'access_expired', 'identity_changed', 'conflict'].includes(
@@ -66,9 +50,16 @@ export function Header({
             <h2 className="font-semibold text-base sm:text-lg leading-tight truncate">
               {currentProject?.name || 'Beacon workspace'}
             </h2>
-            <span className="hidden md:inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-              <Activity className="h-3 w-3 animate-soft-pulse" /> Ready
-            </span>
+            <button
+              type="button"
+              onClick={onProjectSettings}
+              disabled={!currentProject}
+              className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+              title="Project settings"
+              aria-label="Project settings"
+            >
+              <Settings className="h-3.5 w-3.5" />
+            </button>
           </div>
           <div className="flex flex-wrap items-center gap-2 mt-0.5">
             {onManageEnv && currentProject ? (
@@ -138,60 +129,6 @@ export function Header({
           </Button>
         )}
 
-        <div className="flex items-center rounded-lg border border-border/70 bg-card/50 p-0.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 gap-1.5 font-medium"
-            onClick={onImport}
-            title="Import a project from a file or Git repository"
-          >
-            <Upload className="h-3.5 w-3.5 opacity-70" />
-            <span className="hidden sm:inline">Import</span>
-          </Button>
-          {onPreviewApis && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8 gap-1.5 font-medium text-cyan-600 dark:text-cyan-400"
-              disabled={!currentProject}
-              onClick={onPreviewApis}
-              title="Preview & export interactive HTML API documentation"
-            >
-              <Eye className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">API Preview</span>
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 gap-1.5 font-medium"
-            disabled={!currentProject || exporting}
-            onClick={onExport}
-            title="Export project as HTML, Beacon JSON, OpenAPI 3.0, Postman, or Markdown"
-          >
-            {exporting ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Download className="h-3.5 w-3.5 opacity-70" />
-            )}
-            <span className="hidden sm:inline">{exporting ? 'Preparing…' : 'Export'}</span>
-          </Button>
-        </div>
-
-        <Button
-          variant="outline"
-          size="sm"
-          className={`h-8 max-w-[200px] gap-1.5 font-medium ${
-            currentProject ? 'ring-1 ring-cyan-500/20' : ''
-          }`}
-          disabled={!currentProject}
-          onClick={onProjectSettings}
-          title="Project settings"
-        >
-          <span className="truncate">{currentProject?.name || 'No project'}</span>
-          <Settings className="h-3.5 w-3.5 shrink-0 opacity-60" />
-        </Button>
         {onOpenAgent && (
           <Button
             variant="secondary"
@@ -204,16 +141,6 @@ export function Header({
             <span className="hidden sm:inline">Beacon AI</span>
           </Button>
         )}
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-8 gap-1.5 font-medium"
-          onClick={onOpenMcp}
-          title="MCP Server — connect any AI agent (Claude, Cursor, etc.)"
-        >
-          <Plug className="h-3.5 w-3.5 opacity-70" />
-          <span className="hidden sm:inline">MCP</span>
-        </Button>
         <Button
           variant="ghost"
           size="icon"

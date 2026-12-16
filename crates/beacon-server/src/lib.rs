@@ -1,5 +1,7 @@
 pub mod importer;
 pub mod notify;
+pub mod oauth_flow;
+pub mod sends;
 pub mod monitor;
 pub mod history;
 pub mod file_sync;
@@ -24,9 +26,28 @@ pub fn app_router(state: AppState) -> Router {
     let cors = CorsLayer::permissive();
     let gw_router = beacon_gateway::gateway_router(state.gateway.clone());
 
+    let data_dir = {
+        let s = state.store.read();
+        s.file_path
+            .parent()
+            .unwrap_or(std::path::Path::new("config"))
+            .to_path_buf()
+    };
+    let sec_state = beacon_sec::SecState::new(&data_dir, state.gateway.clone())
+        .expect("Failed to initialize beacon-sec store");
+    let sec_router = beacon_sec::sec_router(sec_state.clone());
+
+    let proxy_state = beacon_proxy::ProxyState::new(&data_dir)
+        .expect("Failed to initialize beacon-proxy store");
+    let proxy_router = beacon_proxy::proxy_router(proxy_state.clone());
+
     let agent_state = beacon_agent::AgentState {
         orchestrator: Arc::new(beacon_agent::AgentOrchestrator::new(state.gateway.clone())),
-        workspace: Arc::new(store::ServerWorkspace(Arc::clone(&state.store))),
+        workspace: Arc::new(store::FullServerWorkspace {
+            inner: store::ServerWorkspace(Arc::clone(&state.store)),
+            sec: sec_state,
+            proxy: proxy_state,
+        }),
     };
     let agent_router = beacon_agent::agent_router(agent_state);
 
@@ -105,6 +126,21 @@ pub fn app_router(state: AppState) -> Router {
             put(routes::environments::capture_variable),
         )
         .route("/send", post(routes::runs::send_single))
+        .route("/sends", get(routes::sends::list_sends))
+        .route("/oauth/start", post(routes::oauth::oauth_start))
+        .route("/oauth/finish/:id", post(routes::oauth::oauth_finish))
+        .route(
+            "/mock/projects/:project_id",
+            get(routes::mock::mock_hit).post(routes::mock::mock_hit).put(routes::mock::mock_hit).patch(routes::mock::mock_hit).delete(routes::mock::mock_hit),
+        )
+        .route(
+            "/mock/projects/:project_id/",
+            get(routes::mock::mock_hit).post(routes::mock::mock_hit).put(routes::mock::mock_hit).patch(routes::mock::mock_hit).delete(routes::mock::mock_hit),
+        )
+        .route(
+            "/mock/projects/:project_id/*path",
+            get(routes::mock::mock_hit).post(routes::mock::mock_hit).put(routes::mock::mock_hit).patch(routes::mock::mock_hit).delete(routes::mock::mock_hit),
+        )
         .route("/run", post(routes::runs::start_run))
         .route("/status/:run_id", get(routes::runs::get_status))
         .route("/stop/:run_id", post(routes::runs::stop_run))
@@ -151,6 +187,8 @@ pub fn app_router(state: AppState) -> Router {
 
     app.merge(gw_router)
         .merge(agent_router)
+        .merge(sec_router)
+        .merge(proxy_router)
         .layer(cors)
         .layer(TraceLayer::new_for_http())
 }

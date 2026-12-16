@@ -19,10 +19,12 @@ interface Props {
   result: ScenarioResult | null
   live: ScenarioRunStatus | null
   endpoints: Array<{ id: string; name: string; method?: string; targetType?: 'api' | 'web' }>
+  /** Shown before a run starts, so the chain is visible while it is still idle. */
+  preview?: Array<{ id: string; name: string; method?: string; targetType?: 'api' | 'web' }>
   onClear: () => void
 }
 
-export function ScenarioMonitor({ busy, plan, result, live, endpoints, onClear }: Props) {
+export function ScenarioMonitor({ busy, plan, result, live, endpoints, preview, onClear }: Props) {
   const [now, setNow] = useState(Date.now())
   const [followLive, setFollowLive] = useState(true)
   const activityRef = useRef<HTMLDivElement>(null)
@@ -40,7 +42,32 @@ export function ScenarioMonitor({ busy, plan, result, live, endpoints, onClear }
     activityRef.current.scrollTop = activityRef.current.scrollHeight
   }, [eventCount, followLive])
 
-  if (!plan && !result) return null
+  if (!plan && !result) {
+    if (!preview || preview.length < 2) return null
+    const shown = preview.slice(0, 8)
+    const extra = preview.length - shown.length
+    const waiting = shown.map((endpoint) => ({
+      test_id: endpoint.id,
+      name: endpoint.name,
+      method: endpoint.method,
+      state: 'waiting' as const,
+      attempts: 0,
+      successful: 0,
+      failed: 0,
+      success_rate: 0,
+    }))
+    return (
+      <section className="overflow-hidden rounded-xl border border-border bg-card/40">
+        <div className="flex items-center justify-between gap-2 border-b border-border/70 px-4 py-2.5">
+          <h2 className="text-sm font-semibold">Scenario chain</h2>
+          <span className="font-mono text-[10px] text-muted-foreground">{preview.length} steps, in this order{extra > 0 ? ` · showing ${shown.length}` : ''}</span>
+        </div>
+        <div className="p-4">
+          <JourneyPath steps={waiting} endpoints={shown} />
+        </div>
+      </section>
+    )
+  }
 
   const scope = live?.progress?.scope ?? (endpoints.length === 1 ? 'endpoint' : 'journey')
   const isEndpoint = scope === 'endpoint'

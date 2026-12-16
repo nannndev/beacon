@@ -108,6 +108,19 @@ export interface AssertionResult {
   message?: string
 }
 
+export interface SendRecord {
+  at: number
+  test_id: string
+  ok: boolean
+  status: number
+  time_ms: number
+  target: string
+  method: string
+  error: string
+  headers?: Record<string, string>
+  body: string
+}
+
 export interface SendResponse {
   ok: boolean
   error?: string
@@ -525,6 +538,12 @@ export const api = {
   // Single synchronous send — returns the full response for inspection.
   sendOnce: (testId: string, opts?: { retries?: number; retry_delay?: number; draft?: Record<string, unknown> }) =>
     req<SendResponse>('/send', jsonInit('POST', { test_id: testId, ...opts })),
+  listSends: (testId: string) =>
+    req<{ items: SendRecord[] }>(`/sends?test_id=${encodeURIComponent(testId)}`),
+  oauthStart: (body: { auth_url: string; token_url: string; client_id: string; client_secret?: string; scope?: string; token_var?: string }) =>
+    req<{ id: string; url: string }>('/oauth/start', jsonInit('POST', body)),
+  oauthFinish: (id: string) =>
+    req<{ ok: boolean; token_var: string; expires_in?: number | null }>(`/oauth/finish/${id}`, jsonInit('POST')),
   // Run endpoints in order as one flow (chaining); variables carry between steps.
   runScenario: (testIds: string[], opts?: ScenarioOptions) =>
     req<ScenarioResult>('/scenario', jsonInit('POST', { test_ids: testIds, ...opts })),
@@ -599,6 +618,109 @@ export const api = {
     endpoints: DiscoveredEndpoint[]
   }) =>
     req<{ status: string; project_id: string; endpoints_added: number }>('/github/generate-collection', jsonInit('POST', payload)),
+
+  // Security Audit Engine (beacon-sec)
+  secListTasks: () => req<{ tasks: SecTask[] }>('/sec/tasks'),
+  secCreateTask: (payload: {
+    name?: string
+    goal: string
+    target_url: string
+    scope?: Partial<SecTargetScope>
+    run_immediately?: boolean
+  }) => req<{ task: SecTask }>('/sec/tasks', jsonInit('POST', payload)),
+  secTaskGraph: (taskId: string) =>
+    req<{ task: SecTask; assets: SecAssetNode[]; explorations: SecExplorationNode[]; anchors: SecAnchorEdge[] }>(
+      `/sec/tasks/${encodeURIComponent(taskId)}/graph`,
+    ),
+  secTaskAudit: (taskId: string) =>
+    req<{ audit: SecAuditEntry[] }>(`/sec/tasks/${encodeURIComponent(taskId)}/audit`),
+  secEvidenceBlob: async (hash: string): Promise<string> => {
+    const base = await getBase()
+    const res = await fetch(`${base}/sec/evidence/${encodeURIComponent(hash)}`)
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return res.text()
+  },
+  secStopTask: (taskId: string) =>
+    req<{ status: string }>(`/sec/tasks/${encodeURIComponent(taskId)}/stop`, jsonInit('POST', {})),
+  secDeleteTask: (taskId: string) =>
+    req<{ status: string }>(`/sec/tasks/${encodeURIComponent(taskId)}`, jsonInit('DELETE')),
+  secIngestRecon: (taskId: string, content: string, format = 'auto') =>
+    req<{ format_detected: string; assets_added: number; findings_added: number }>(
+      `/sec/tasks/${encodeURIComponent(taskId)}/ingest`,
+      jsonInit('POST', { content, format }),
+    ),
+  secNotifyFindings: (webhook_url: string, task_id?: string) =>
+    req<{ status: string; http_status: number; findings_count: number }>(
+      '/sec/findings/notify',
+      jsonInit('POST', { webhook_url, ...(task_id ? { task_id } : {}) }),
+    ),
+  secListFindings: (taskId?: string) =>
+    req<{ findings: SecFinding[] }>(`/sec/findings${taskId ? `?task_id=${encodeURIComponent(taskId)}` : ''}`),
+  secUpdateFindingStatus: (id: string, status: string) =>
+    req<{ status: string }>(`/sec/findings/${encodeURIComponent(id)}`, jsonInit('PATCH', { status })),
+  secRetestFinding: (id: string) =>
+    req<{ status: string; http_status: number; response_bytes: number }>(
+      `/sec/findings/${encodeURIComponent(id)}/retest`,
+      jsonInit('POST', {}),
+    ),
+  secExportFindings: async (format: 'md' | 'csv' = 'md', taskId?: string): Promise<string> => {
+    const base = await getBase()
+    const qs = new URLSearchParams({ format })
+    if (taskId) qs.set('task_id', taskId)
+    const res = await fetch(`${base}/sec/findings/export?${qs}`)
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return res.text()
+  },
+  secListApprovals: (taskId?: string, status?: string) => {
+    const qs = new URLSearchParams()
+    if (taskId) qs.set('task_id', taskId)
+    if (status) qs.set('status', status)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return req<{ approvals: SecApprovalRequest[] }>(`/sec/approvals${suffix}`)
+  },
+  secDecideApproval: (id: string, decision: 'approved' | 'denied') =>
+    req<{ status: string }>(`/sec/approvals/${encodeURIComponent(id)}/decide`, jsonInit('POST', { decision })),
+
+  // Capture Proxy & Rewrite Rules (beacon-proxy)
+  proxyStatus: () =>
+    req<{ running: boolean; addr: string | null; mitm_enabled?: boolean; ca_cert_url?: string; ca_cert_path?: string }>('/proxy/capture/status'),
+  proxyStart: (port = 8888, mitm = true, allow_lan = false) =>
+    req<{ running: boolean; addr: string; mitm_enabled: boolean; allow_lan: boolean }>(
+      '/proxy/capture/start',
+      jsonInit('POST', { port, mitm, allow_lan }),
+    ),
+  proxyTest: () =>
+    req<{ status: string; http_status: number; target: string; proxy: string }>('/proxy/capture/test', jsonInit('POST', {})),
+  proxyCaDownloadUrl: async (): Promise<string> => `${await getBase()}/proxy/ca.crt`,
+  proxyStop: () => req<{ running: boolean; stopped: boolean }>('/proxy/capture/stop', jsonInit('POST', {})),
+  proxyExchanges: (params?: { host?: string; method?: string; q?: string; limit?: number }) => {
+    const qs = new URLSearchParams()
+    if (params?.host) qs.set('host', params.host)
+    if (params?.method) qs.set('method', params.method)
+    if (params?.q) qs.set('q', params.q)
+    if (params?.limit) qs.set('limit', String(params.limit))
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return req<{ exchanges: ProxyExchangeSummary[] }>(`/proxy/capture/exchanges${suffix}`)
+  },
+  proxySearchBodies: (q: string, limit = 100) =>
+    req<{ exchanges: ProxyExchangeSummary[] }>(`/proxy/capture/search?q=${encodeURIComponent(q)}&limit=${limit}`),
+  proxySocks5Status: () => req<{ running: boolean; addr: string | null; connections: number }>('/proxy/socks5/status'),
+  proxySocks5Start: (port = 1080) => req<{ running: boolean; addr: string }>('/proxy/socks5/start', jsonInit('POST', { port })),
+  proxySocks5Stop: () => req<{ running: boolean; stopped: boolean }>('/proxy/socks5/stop', jsonInit('POST', {})),
+  proxyExchangeDetail: (id: string) => req<ProxyExchangeDetail>(`/proxy/capture/exchanges/${encodeURIComponent(id)}`),
+  proxyClearExchanges: () => req<{ status: string }>('/proxy/capture/exchanges', jsonInit('DELETE')),
+  proxyReplayExchange: (id: string) =>
+    req<{ replay_id: string; status: number; duration_ms: number; headers: Record<string, string>; body: string }>(
+      `/proxy/capture/exchanges/${encodeURIComponent(id)}/replay`,
+      jsonInit('POST', {}),
+    ),
+  proxyExportHar: (limit = 200) => req<Record<string, unknown>>(`/proxy/capture/export/har?limit=${limit}`),
+  proxyListRules: () => req<{ rules: ProxyRewriteRule[] }>('/proxy/rules'),
+  proxyCreateRule: (rule: Omit<ProxyRewriteRule, 'id'>) =>
+    req<{ rule: ProxyRewriteRule }>('/proxy/rules', jsonInit('POST', { ...rule, id: 0 })),
+  proxyUpdateRule: (id: number, rule: ProxyRewriteRule) =>
+    req<{ rule: ProxyRewriteRule }>(`/proxy/rules/${id}`, jsonInit('PUT', rule)),
+  proxyDeleteRule: (id: number) => req<{ status: string }>(`/proxy/rules/${id}`, jsonInit('DELETE')),
 }
 
 export interface GitHubStatus {
@@ -652,4 +774,156 @@ export interface CodeSummaryResult {
   files_scanned: number
   folders: string[]
   endpoints: DiscoveredEndpoint[]
+}
+
+export interface SecTargetScope {
+  allowed_hosts: string[]
+  denied_hosts: string[]
+  block_private_ips: boolean
+  confirm_mutations: boolean
+}
+
+export interface SecTask {
+  id: string
+  name: string
+  goal: string
+  target_url: string
+  status: string
+  scope: SecTargetScope
+  summary: string
+  turns_used: number
+  tokens_used: number
+  created_at: string
+  updated_at: string
+}
+
+export interface SecAssetNode {
+  id: string
+  task_id: string
+  kind: string
+  key: string
+  label: string
+  metadata: Record<string, unknown>
+  discovered_at: string
+}
+
+export interface SecExplorationNode {
+  id: string
+  task_id: string
+  parent_id?: string | null
+  intent: string
+  action: string
+  status: string
+  outcome: string
+  created_at: string
+}
+
+export interface SecAnchorEdge {
+  exploration_id: string
+  asset_id: string
+  relation: string
+}
+
+export interface SecEvidenceReceipt {
+  id: string
+  finding_id: string
+  method: string
+  url: string
+  status_code: number
+  request_headers?: Record<string, string>
+  request_body_hash?: string | null
+  response_headers?: Record<string, string>
+  response_body_hash?: string | null
+  quote: string
+  captured_at: string
+}
+
+export interface SecAuditEntry {
+  id: number
+  task_id: string
+  ts: number
+  tool: string
+  action: string
+  reason: string
+  target: string
+}
+
+export interface SecFinding {
+  id: string
+  task_id: string
+  name: string
+  vuln_class: string
+  severity: string
+  status: string
+  summary: string
+  evidence: string
+  remediation: string
+  target_url: string
+  receipts: SecEvidenceReceipt[]
+  created_at: string
+}
+
+export interface SecApprovalRequest {
+  id: string
+  task_id: string
+  tool: string
+  method: string
+  target_url: string
+  reason: string
+  status: string
+  created_at: string
+  decided_at?: string | null
+}
+
+export interface ProxyExchangeSummary {
+  id: string
+  ts: number
+  host: string
+  method: string
+  url: string
+  status: number
+  content_type: string
+  req_len: number
+  resp_len: number
+  duration_ms: number
+  rewritten: boolean
+}
+
+export interface ProxyRewriteTrace {
+  rule_id: number
+  rule_name: string
+  phase: 'request' | 'response'
+  applied: boolean
+  actions_run: string[]
+}
+
+export interface ProxyExchangeDetail {
+  summary: ProxyExchangeSummary
+  req_headers: Record<string, string>
+  req_body: string
+  resp_headers: Record<string, string>
+  resp_body: string
+  rewrites: ProxyRewriteTrace[]
+}
+
+export interface ProxyRewriteRule {
+  id: number
+  name: string
+  enabled: boolean
+  phase: 'request' | 'response'
+  priority: number
+  matchers: {
+    methods?: string[]
+    host?: string
+    url_regex?: string
+    status?: string[]
+  }
+  actions: Array<{
+    type: string
+    name?: string
+    regex?: string
+    value?: string
+    sensitive?: boolean
+  }>
+  note?: string
 }

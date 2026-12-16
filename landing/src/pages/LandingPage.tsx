@@ -107,7 +107,7 @@ const SUPPORT_URL =
   (import.meta as any).env?.VITE_SUPPORT_URL || 'https://buymeacoffee.com/ekaprasety8'
 const GITHUB_URL =
   (import.meta as any).env?.VITE_GITHUB_URL || 'https://github.com/nannndev/beacon'
-const RELEASE_VERSION = '0.12.1'
+const RELEASE_VERSION = '0.13.0'
 const RELEASE_URL = `${GITHUB_URL}/releases/tag/v${RELEASE_VERSION}`
 // Beacon community Discord. Override with VITE_DISCORD_URL in the root .env.
 const DISCORD_URL =
@@ -391,7 +391,7 @@ export default function LandingPage() {
               className="group mb-5 inline-flex items-center gap-2 rounded-full border border-border/70 bg-card/70 py-1 pl-1 pr-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
               <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 font-semibold text-cyan-600 dark:text-cyan-400">v{RELEASE_VERSION}</span>
-              Turn any codebase into a project from the chat
+              Security Audit, HTTPS MITM Proxy &amp; AI Copilot tools
               <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
             </a>
           </RevealItem>
@@ -758,12 +758,12 @@ claude mcp add beacon -- <path-to>/mcp_server
                 </div>
               </div>
               <p className="mt-5 text-sm leading-6 text-muted-foreground">
-                Unsigned community build. macOS may block the first launch until Gatekeeper is cleared once.
+                Signed with an Apple Developer ID and notarized by Apple. Open the DMG and drag Beacon to Applications.
               </p>
-              <details className="mt-4 rounded-xl border border-border bg-background/55 px-3 py-2 text-xs text-muted-foreground">
-                <summary className="cursor-pointer select-none font-medium text-foreground">First-launch command</summary>
-                <code className="mt-2 block overflow-x-auto font-mono text-[10px]">xattr -dr com.apple.quarantine /Applications/Beacon.app</code>
-              </details>
+              <div className="mt-4 flex gap-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                <span className="rounded-full border border-border bg-background/60 px-2.5 py-1">DMG</span>
+                <span className="rounded-full border border-border bg-background/60 px-2.5 py-1">Notarized</span>
+              </div>
               <button
                 onClick={() => void startDownload('mac')}
                 className="mt-auto flex h-11 items-center justify-center gap-2 rounded-xl bg-foreground px-6 text-sm font-semibold text-background transition-transform hover:-translate-y-px active:scale-[0.985]"
@@ -873,8 +873,7 @@ claude mcp add beacon -- <path-to>/mcp_server
             <History className="h-7 w-7 text-cyan-500" />
             <h2 className="mt-4 text-balance text-3xl font-semibold tracking-tight md:text-4xl">What changed in {RELEASE_VERSION}</h2>
             <p className="mt-3 max-w-lg text-sm leading-6 text-muted-foreground">
-              Point Beacon AI at a repo or folder and get a ready project, see why a
-              request failed, and run a macOS app that Apple has signed and notarized.
+              Run scoped API security audits with linked evidence graphs, inspect live HTTP/HTTPS traffic through a built-in MITM &amp; SOCKS5 proxy, and let Beacon AI automate both.
             </p>
             <a href={RELEASE_URL} target="_blank" rel="noopener" className="group mt-7 inline-flex items-center gap-2 text-sm font-semibold text-cyan-500 hover:text-cyan-400">
               Read the full release notes <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
@@ -883,10 +882,10 @@ claude mcp add beacon -- <path-to>/mcp_server
 
           <RevealGroup className="grid gap-px overflow-hidden rounded-3xl border border-border/70 bg-border/70" stagger={0.07}>
             {[
-              ['Code to project, from the chat', 'Ask Beacon AI to import a local folder or GitHub repo. It explains the frameworks, modules and auth, then builds a project with a folder per module.'],
-              ['Clear request errors', 'A 4xx or 5xx shows its status and body instead of an empty "Request failed". When no response arrives, Beacon says why.'],
-              ['Agent characters', 'Pick a character for Beacon AI and set its tone and emotion. It can now create folders, move and reorder endpoints, and import specs or curl commands on request.'],
-              ['Signed for macOS', 'The macOS app is signed with a Developer ID and notarized by Apple, so it opens without a warning. Requests to APIs on your local network now work too.'],
+              ['Scoped Security Audits', 'Launch multi-round security audits directly from your Beacon projects or environments. Inspect linked Asset & Exploration graphs, human-in-the-loop approvals, SHA-256 evidence receipts, recon ingest, and Markdown/CSV exports.'],
+              ['HTTP/HTTPS MITM & SOCKS5 Proxy', 'Start an embedded capture proxy with automatic local Root CA generation, live traffic inspection, full-body search, request/response rewrite rules, HAR 1.2 export, and one-click Save to Workspace.'],
+              ['AI Copilot Security & Proxy Tools', 'Beacon AI now includes native tools to start security audits, inspect findings, control the capture proxy, search intercepted exchanges, and create live rewrite rules straight from chat.'],
+              ['Environment Editor & Polish', 'Fixed stale-state and autocomplete bugs in the Environment editor, removed duplicate splash loading, and shipped signed & notarized macOS builds.'],
             ].map(([title, body]) => (
               <RevealItem key={title} className="bg-background/80 px-5 py-4 md:grid md:grid-cols-[0.35fr_0.65fr] md:gap-5">
                 <h3 className="font-semibold">{title}</h3>

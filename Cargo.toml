@@ -7,6 +7,8 @@ members = [
     "crates/beacon-agent",
     "crates/beacon-mcp",
     "crates/beacon-cli",
+    "crates/beacon-sec",
+    "crates/beacon-proxy",
 ]
 exclude = [
     "frontend/src-tauri",

@@ -41,6 +41,13 @@ pub fn fuzz_value(kind: &str, seq: usize) -> Value {
     }
 }
 
+fn note(slot: &mut Option<String>, msg: String) {
+    *slot = Some(match slot.take() {
+        Some(prev) => format!("{prev}\n{msg}"),
+        None => msg,
+    });
+}
+
 fn f64_of(p: &Value, key: &str, default: f64) -> f64 {
     p.get(key).and_then(|v| v.as_f64()).unwrap_or(default)
 }
@@ -108,7 +115,66 @@ impl APITester {
         self.stop_flag.store(true, Ordering::Relaxed);
     }
 
+    /// Fetch an OAuth token before templating so `{{access_token}}` is already set.
+    /// Returns variable names that were newly written, and a non-fatal message.
+    async fn prepare_oauth(&self) -> (Vec<String>, Option<String>) {
+        let chain = crate::auth::auth_chain(&self.test.inherited_auth, self.test.auth.as_ref());
+        let vars = self.config.snapshot_variables();
+        let resolve = |s: &str| self.templates.resolve_str(s, None);
+        match crate::auth::oauth_need(&chain, resolve, &vars) {
+            crate::auth::OauthNeed::None => (Vec::new(), None),
+            crate::auth::OauthNeed::Use { token_var, access } => {
+                self.config.variables.write().insert(token_var, access);
+                (Vec::new(), None)
+            }
+            crate::auth::OauthNeed::Failed(msg) => (Vec::new(), Some(msg)),
+            crate::auth::OauthNeed::Fetch(job) => match crate::oauth::fetch_token(&job.url, &job.form).await {
+                Ok(tokens) => {
+                    crate::auth::remember_token(&job.cache_key, &tokens.access_token, &tokens.refresh_token, tokens.expires_in);
+                    let mut written = vec![job.token_var.clone()];
+                    let mut vars = self.config.variables.write();
+                    vars.insert(job.token_var, tokens.access_token);
+                    if !tokens.refresh_token.is_empty() {
+                        vars.insert(job.refresh_var.clone(), tokens.refresh_token);
+                        written.push(job.refresh_var);
+                    }
+                    (written, None)
+                }
+                Err(err) => (Vec::new(), Some(format!("[oauth] {err}"))),
+            },
+        }
+    }
+
+    fn resolved_request_options(&self) -> Option<crate::models::RequestOptions> {
+        let mut opts = self.test.request_options.clone()?;
+        if let Some(path) = opts.client_cert.as_mut() {
+            *path = self.templates.resolve_str(path, None);
+        }
+        if let Some(path) = opts.client_key.as_mut() {
+            *path = self.templates.resolve_str(path, None);
+        }
+        Some(opts)
+    }
+
+    fn apply_auth_headers(&self, headers: &mut HashMap<String, String>) {
+        let chain = crate::auth::auth_chain(&self.test.inherited_auth, self.test.auth.as_ref());
+        let Some(spec) = crate::auth::effective_auth(&chain) else { return };
+        let resolve = |s: &str| self.templates.resolve_str(s, None);
+        if spec.get("type").and_then(|v| v.as_str()) == Some("oauth2") {
+            let name = spec.get("token_var").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("access_token");
+            let token = self.config.variables.read().get(name).cloned().unwrap_or_default();
+            if !token.is_empty() {
+                crate::auth::insert_header(headers, "Authorization", format!("Bearer {token}"));
+            }
+            return;
+        }
+        for (k, v) in crate::auth::resolve_auth_headers(Some(&spec), resolve) {
+            crate::auth::insert_header(headers, &k, v);
+        }
+    }
+
     pub async fn execute_single(&self) -> Result<SingleExecutionOutput, String> {
+        let (oauth_vars, mut script_error) = self.prepare_oauth().await;
         let raw_url = self.templates.resolve_str(&self.test.url, None);
         let target_url = resolve_target(&self.config.base_url, &raw_url);
 
@@ -120,14 +186,19 @@ impl APITester {
             };
             resolved_headers.insert(k.clone(), val_str);
         }
+        self.apply_auth_headers(&mut resolved_headers);
+        if !resolved_headers.keys().any(|k| k.eq_ignore_ascii_case("cookie")) {
+            if let Some(cookie) = crate::cookies::header_for(&target_url) {
+                resolved_headers.insert("Cookie".into(), cookie);
+            }
+        }
 
         let mut resolved_payload = self.templates.resolve(&self.test.payload, None);
         let mut target_url = target_url;
 
         // Pre-request script: after templating, before dispatch. A failing script
         // never blocks the request; its message is reported in `error`.
-        let mut script_error = None;
-        let mut script_vars = Vec::new();
+        let mut script_vars = oauth_vars;
         if !self.test.pre_request_script.trim().is_empty() {
             let vars = self.config.snapshot_variables();
             match crate::scripting::run_pre_request(
@@ -144,16 +215,17 @@ impl APITester {
                     target_url = r.url;
                     resolved_headers = r.headers;
                     resolved_payload = r.body;
-                    script_vars = r.changed_vars.keys().cloned().collect();
+                    script_vars.extend(r.changed_vars.keys().cloned());
                     self.config.variables.write().extend(r.changed_vars);
                 }
-                Err(e) => script_error = Some(format!("[pre-request script] {e}")),
+                Err(e) => note(&mut script_error, format!("[pre-request script] {e}")),
             }
         }
 
+        let options = self.resolved_request_options();
         let res = self
             .transport
-            .execute(&self.test, &target_url, &resolved_headers, &resolved_payload)
+            .execute(&self.test, &target_url, &resolved_headers, &resolved_payload, options.as_ref())
             .await;
 
         match res {
@@ -174,6 +246,33 @@ impl APITester {
                     is_rate_limited,
                     retry_after,
                 );
+                crate::cookies::remember(&target_url, &http_res.set_cookies);
+                if !self.test.post_request_script.trim().is_empty() {
+                    let response = serde_json::json!({
+                        "status": http_res.status,
+                        "body": http_res.body,
+                        "json": http_res.json,
+                        "headers": http_res.headers,
+                    });
+                    let vars = self.config.snapshot_variables();
+                    match crate::scripting::run_post_request(
+                        &self.test.post_request_script,
+                        &target_url,
+                        &self.test.method,
+                        &resolved_headers,
+                        &resolved_payload,
+                        &vars,
+                        &response,
+                    )
+                    .await
+                    {
+                        Ok(r) => {
+                            script_vars.extend(r.changed_vars.keys().cloned());
+                            self.config.variables.write().extend(r.changed_vars);
+                        }
+                        Err(e) => note(&mut script_error, format!("[post-request script] {e}")),
+                    }
+                }
 
                 let eval_ctx = ExecutionResponseContext {
                     status: http_res.status,
@@ -213,7 +312,6 @@ impl APITester {
             }
             Err(err) => {
                 self.metrics.record_error();
-                let err = crate::transport::describe_error(&err);
                 Err(match script_error {
                     Some(se) => format!("{err}\n{se}"),
                     None => err,

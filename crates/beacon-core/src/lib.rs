@@ -1,8 +1,11 @@
 pub mod assertions;
+pub mod auth;
+pub mod cookies;
 pub mod extractors;
 pub mod importer;
 pub mod metrics;
 pub mod models;
+pub mod oauth;
 pub mod scripting;
 pub mod templating;
 pub mod tester;

@@ -12,6 +12,22 @@ use std::collections::HashMap;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
+/// PEM certificate plus a PKCS#8 private key. The error never includes file bytes.
+fn client_identity(cert_path: &str, key_path: &str) -> Result<reqwest::Identity, String> {
+    if cert_path.is_empty() || key_path.is_empty() {
+        return Err("Client certificate needs both a certificate file and a private key file.".into());
+    }
+    let cert = std::fs::read(cert_path).map_err(|_| format!("Could not read the client certificate at {cert_path}"))?;
+    let key = std::fs::read(key_path).map_err(|_| format!("Could not read the client key at {key_path}"))?;
+    // shortcut: rustls accepts PKCS#8 (BEGIN PRIVATE KEY). A PKCS#1 key (BEGIN RSA PRIVATE KEY) fails until converted.
+    let mut pem = cert;
+    if !pem.ends_with(b"\n") {
+        pem.push(b'\n');
+    }
+    pem.extend(key);
+    reqwest::Identity::from_pem(&pem).map_err(|_| "The client certificate was not accepted. Use a PEM certificate and a PKCS#8 private key.".to_string())
+}
+
 pub fn resolve_target(base_url: &str, url: &str) -> String {
     let re = Regex::new(r"^[a-zA-Z][a-zA-Z0-9+.-]*://").unwrap();
     if re.is_match(url.trim()) {
@@ -33,11 +49,11 @@ pub struct HttpExecutionResult {
     pub body: String,
     pub json: Option<Value>,
     pub headers: HashMap<String, String>,
+    /// Every `Set-Cookie` value. The header map keeps only the last one.
+    pub set_cookies: Vec<String>,
 }
 
-pub struct HttpTransport {
-    client: Client,
-}
+pub struct HttpTransport;
 
 impl Default for HttpTransport {
     fn default() -> Self {
@@ -63,14 +79,10 @@ pub fn describe_error(err: &reqwest::Error) -> String {
 
 impl HttpTransport {
     pub fn new() -> Self {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .unwrap_or_else(|_| Client::new());
-        Self { client }
+        Self
     }
 
-    pub fn client_with_options(&self, options: Option<&RequestOptions>) -> Client {
+    pub fn client_with_options(&self, options: Option<&RequestOptions>) -> Result<Client, String> {
         let mut builder = Client::builder();
         let timeout_s = options.and_then(|o| o.timeout_s).unwrap_or(30.0);
         builder = builder.timeout(Duration::from_secs_f64(timeout_s));
@@ -87,9 +99,14 @@ impl HttpTransport {
                     builder = builder.proxy(proxy);
                 }
             }
+            let cert = opts.client_cert.as_deref().unwrap_or("").trim();
+            let key = opts.client_key.as_deref().unwrap_or("").trim();
+            if !cert.is_empty() || !key.is_empty() {
+                builder = builder.identity(client_identity(cert, key)?);
+            }
         }
 
-        builder.build().unwrap_or_else(|_| self.client.clone())
+        builder.build().map_err(|err| format!("Could not build the HTTP client: {err}"))
     }
 
     pub async fn execute(
@@ -98,8 +115,9 @@ impl HttpTransport {
         target_url: &str,
         resolved_headers: &HashMap<String, String>,
         resolved_payload: &Value,
-    ) -> Result<HttpExecutionResult, reqwest::Error> {
-        let client = self.client_with_options(endpoint.request_options.as_ref());
+        options: Option<&RequestOptions>,
+    ) -> Result<HttpExecutionResult, String> {
+        let client = self.client_with_options(options.or(endpoint.request_options.as_ref()))?;
         let method = Method::from_str(&endpoint.method).unwrap_or(Method::POST);
         let mut req = client.request(method, target_url);
 
@@ -176,18 +194,22 @@ impl HttpTransport {
         }
 
         let started = Instant::now();
-        let resp: Response = req.send().await?;
+        let resp: Response = req.send().await.map_err(|err| describe_error(&err))?;
         let time_ms = started.elapsed().as_secs_f64() * 1000.0;
         let status = resp.status().as_u16();
 
         let mut out_headers = HashMap::new();
+        let mut set_cookies = Vec::new();
         for (k, v) in resp.headers() {
             if let Ok(val_str) = v.to_str() {
+                if k.as_str().eq_ignore_ascii_case("set-cookie") {
+                    set_cookies.push(val_str.to_string());
+                }
                 out_headers.insert(k.as_str().to_string(), val_str.to_string());
             }
         }
 
-        let body_bytes = resp.bytes().await?;
+        let body_bytes = resp.bytes().await.map_err(|err| describe_error(&err))?;
         let body_str = String::from_utf8_lossy(&body_bytes).to_string();
         let json_body: Option<Value> = serde_json::from_str(&body_str).ok();
 
@@ -197,6 +219,7 @@ impl HttpTransport {
             body: body_str,
             json: json_body,
             headers: out_headers,
+            set_cookies,
         })
     }
 }
@@ -211,5 +234,23 @@ mod describe_error_tests {
         let text = super::describe_error(&err);
         assert!(text.starts_with("error sending request"), "{text}");
         assert!(text.to_lowercase().contains("refused"), "cause missing: {text}");
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::client_identity;
+
+    #[test]
+    fn a_missing_certificate_file_fails_without_reading_a_key() {
+        let err = client_identity("/tmp/beacon-missing-client.pem", "").unwrap_err();
+        assert!(err.contains("both a certificate file and a private key"));
+    }
+
+    #[test]
+    fn a_missing_path_names_the_file_and_not_its_contents() {
+        let err = client_identity("/tmp/beacon-missing-client.pem", "/tmp/beacon-missing-client.key").unwrap_err();
+        assert!(err.contains("Could not read the client certificate"));
+        assert!(!err.contains("BEGIN"));
     }
 }

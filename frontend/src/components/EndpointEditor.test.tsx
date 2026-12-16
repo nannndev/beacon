@@ -32,10 +32,11 @@ describe('EndpointEditor Web Page target', () => {
     expect(screen.getByPlaceholderText('Endpoint name')).toHaveValue('Website homepage')
     expect(screen.getByPlaceholderText('https://example.com/')).toHaveValue('https://example.com/')
     expect(screen.getByRole('button', { name: 'POST' })).toBeDisabled()
-    expect(screen.queryByDisplayValue('Content-Type')).not.toBeInTheDocument()
-    expect(screen.getByDisplayValue('Accept')).toBeInTheDocument()
     expect(screen.getByText(/does not execute JavaScript or download page assets/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Web HTML load/i })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('tab', { name: 'Headers' }))
+    expect(screen.queryByDisplayValue('Content-Type')).not.toBeInTheDocument()
+    expect(screen.getByDisplayValue('Accept')).toBeInTheDocument()
   })
 })
 
@@ -56,6 +57,7 @@ describe('EndpointEditor authorization', () => {
     const user = userEvent.setup()
     renderEditor()
 
+    await user.click(screen.getByRole('tab', { name: 'Auth' }))
     await user.selectOptions(screen.getByLabelText('Auth type'), 'basic')
 
     // The old editor emitted `Basic {{username:password}}` — an unencoded
@@ -70,6 +72,7 @@ describe('EndpointEditor authorization', () => {
     const user = userEvent.setup()
     renderEditor()
 
+    await user.click(screen.getByRole('tab', { name: 'Auth' }))
     await user.selectOptions(screen.getByLabelText('Auth type'), 'inherit')
 
     // Previously this claimed auth came from the environment, which nothing
@@ -82,6 +85,7 @@ describe('EndpointEditor authorization', () => {
     const user = userEvent.setup()
     renderEditor()
 
+    await user.click(screen.getByRole('tab', { name: 'Auth' }))
     await user.selectOptions(screen.getByLabelText('Auth type'), 'bearer')
 
     expect(screen.getByText('Authorization: Bearer {{access_token}}')).toBeInTheDocument()

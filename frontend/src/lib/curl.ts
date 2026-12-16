@@ -37,6 +37,8 @@ export function toCurl(source: CurlSource, absoluteUrl: string): string {
   if (options.timeout_s) parts.push(`--max-time ${options.timeout_s}`)
   if (options.verify_ssl === false) parts.push('-k')
   if (options.proxy) parts.push(`--proxy ${shellQuote(options.proxy)}`)
+  if (options.client_cert) parts.push(`--cert ${shellQuote(options.client_cert)}`)
+  if (options.client_key) parts.push(`--key ${shellQuote(options.client_key)}`)
 
   for (const [key, value] of Object.entries(headers)) {
     if (key && value != null) parts.push(`-H ${shellQuote(`${key}: ${value}`)}`)

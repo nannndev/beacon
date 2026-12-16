@@ -12,6 +12,34 @@ interface Props {
 
 const TEXT_TYPES = new Set(['text', 'search', 'url', 'password', ''])
 
+function caretPoint(el: Field): DOMRect | null {
+  const start = el.selectionStart ?? 0
+  const style = getComputedStyle(el)
+  const mirror = document.createElement('div')
+  for (const prop of ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'lineHeight', 'textTransform', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'boxSizing', 'whiteSpace', 'wordWrap', 'overflowWrap'] as const) {
+    mirror.style[prop] = style[prop]
+  }
+  mirror.style.position = 'fixed'
+  mirror.style.visibility = 'hidden'
+  mirror.style.left = '0'
+  mirror.style.top = '0'
+  mirror.style.width = `${el.clientWidth}px`
+  mirror.style.whiteSpace = el instanceof HTMLTextAreaElement ? 'pre-wrap' : 'pre'
+  mirror.style.wordWrap = 'break-word'
+  mirror.textContent = el.value.slice(0, start)
+  const mark = document.createElement('span')
+  mark.textContent = el.value.slice(start, start + 1) || '.'
+  mirror.appendChild(mark)
+  document.body.appendChild(mirror)
+  const markRect = mark.getBoundingClientRect()
+  const mirrorRect = mirror.getBoundingClientRect()
+  document.body.removeChild(mirror)
+  const fieldRect = el.getBoundingClientRect()
+  const left = fieldRect.left + (markRect.left - mirrorRect.left) - el.scrollLeft
+  const top = fieldRect.top + (markRect.top - mirrorRect.top) - el.scrollTop
+  return new DOMRect(left, top, 1, markRect.height || parseFloat(style.lineHeight) || 16)
+}
+
 function isField(el: EventTarget | null): el is Field {
   if (el instanceof HTMLTextAreaElement) return !el.readOnly
   return el instanceof HTMLInputElement && TEXT_TYPES.has(el.type) && !el.readOnly
@@ -102,8 +130,8 @@ export function TokenAutocomplete({ variables }: Props) {
   })
 
   if (!field || !open || !suggestions.length) return null
-  // shortcut: anchored under the field, not the caret; upgrade if long textareas make it feel far away.
-  const rect = field.getBoundingClientRect()
+  const caret = caretPoint(field)
+  const rect = caret ?? field.getBoundingClientRect()
   const below = window.innerHeight - rect.bottom > 260
   // Modal dialogs block pointer events outside themselves, and their transform
   // makes `fixed` relative to the dialog, so render inside it and offset by it.

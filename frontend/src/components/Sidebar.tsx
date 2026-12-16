@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from './ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
-import { Plus, Settings, Globe, PanelLeftClose, PanelLeftOpen, FileStack, ListVideo, Activity, Database, Layers3, Sparkles, Plug, History, GripVertical, Radio, SquareTerminal, Bot } from 'lucide-react'
+import { Plus, Settings, Globe, PanelLeftClose, PanelLeftOpen, FileStack, ListVideo, Sparkles, Plug, History, GripVertical, Radio, SquareTerminal, Bot, ShieldCheck } from 'lucide-react'
 import { Project, TestConfig } from '../types'
 import { BrandMark } from './BrandMark'
 import { useAppVersion } from '../hooks/useAppVersion'
@@ -30,8 +30,9 @@ interface Props {
   onOpenMcp?: () => void
   onOpenCli?: () => void
   onOpenGateway?: () => void
+  onOpenSecurity?: () => void
   onOpenHistory: () => void
-  activeView?: 'workspace' | 'history' | 'mcp' | 'cli'
+  activeView?: 'workspace' | 'history' | 'mcp' | 'cli' | 'gateway' | 'security'
 }
 
 export function Sidebar({
@@ -39,7 +40,7 @@ export function Sidebar({
   onReorderProjects,
   onSwitchProject, onNewProject, onJoinProject, onAddSampleProject, sampleProjectExists, sampleProjectBusy,
   onSwitchEnv, onManageEnv, onGlobalVars, onNewEndpoint, onRunAll, runAllDisabled,
-  onOpenMcp, onOpenCli, onOpenGateway, onOpenHistory, activeView = 'workspace',
+  onOpenMcp, onOpenCli, onOpenGateway, onOpenSecurity, onOpenHistory, activeView = 'workspace',
 }: Props) {
   const envs = currentProject?.environments || []
   const version = useAppVersion()
@@ -186,30 +187,28 @@ export function Sidebar({
             <Bot className="h-4 w-4" />
           </Button>
         )}
+        {onOpenSecurity && (
+          <Button size="icon" variant={activeView === 'security' ? 'secondary' : 'ghost'} className="h-8 w-8" title="Security Audit & Capture Proxy" onClick={onOpenSecurity}>
+            <ShieldCheck className="h-4 w-4" />
+          </Button>
+        )}
         </div>
       ) : (
         <div className="flex h-full w-64 flex-col">
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
         <a href="#" className="flex min-w-0 flex-1 items-center gap-2 transition-opacity hover:opacity-90" title="Go to home page">
           <BrandMark size="sm" />
-          <div className="min-w-0">
-            <h1 className="text-sm font-extrabold leading-none tracking-tight">Beacon</h1>
-            <p className="mt-1 truncate text-[9px] text-muted-foreground">Clarity for every request</p>
-          </div>
+          <h1 className="truncate text-sm font-extrabold leading-none tracking-tight">Beacon</h1>
         </a>
         <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" title="Collapse sidebar" onClick={onToggleCollapse}>
           <PanelLeftClose className="h-3.5 w-3.5" />
         </Button>
       </div>
 
-      <div className="flex h-8 shrink-0 items-center gap-4 border-b border-border px-3 text-[10px] text-muted-foreground">
-        <span className="flex items-center gap-1.5"><Layers3 className="h-3 w-3" /><strong className="font-mono text-foreground">{projects.length}</strong> projects</span>
-        <span className="flex items-center gap-1.5"><Activity className="h-3 w-3" /><strong className="font-mono text-foreground">{config.tests.length}</strong> endpoints</span>
-      </div>
-
       <div className="flex items-center justify-between px-3 pb-1 pt-2.5">
         <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Projects</div>
         <div className="flex items-center gap-0.5">
+          <Button size="icon" variant={activeView === 'history' ? 'secondary' : 'ghost'} className="h-6 w-6" title="Run history" onClick={onOpenHistory}><History className="h-3.5 w-3.5" /></Button>
           <Button size="icon" variant="ghost" className="h-6 w-6" title="Join local project" onClick={onJoinProject}><Radio className="h-3.5 w-3.5" /></Button>
           <Button size="icon" variant="ghost" className="h-6 w-6" title="New project" onClick={onNewProject}><Plus className="h-3.5 w-3.5" /></Button>
         </div>
@@ -220,9 +219,6 @@ export function Sidebar({
         )}
         {projects.map((p) => {
           const active = p.id === currentProjectId
-          const endpointText = active
-            ? `${config.tests.length} endpoint${config.tests.length === 1 ? '' : 's'}`
-            : 'Project workspace'
           return (
             <button
               key={p.id}
@@ -240,50 +236,33 @@ export function Sidebar({
               }`}>
                 {p.name.trim().charAt(0) || '?'}
               </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate leading-tight">{p.name}</span>
-                <span className="mt-0.5 block truncate text-[9px] text-muted-foreground">
-                  {endpointText}
-                </span>
-              </span>
+              <span className="min-w-0 flex-1 truncate leading-tight">{p.name}</span>
+              {active && (
+                <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{config.tests.length}</span>
+              )}
             </button>
           )
         })}
       </div>
-      <div className="grid shrink-0 grid-cols-2 gap-1 border-t border-border px-2 py-2">
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 min-w-0 justify-start gap-1.5 px-2 text-[10px]"
-          onClick={onAddSampleProject}
-          disabled={sampleProjectExists || sampleProjectBusy}
-        >
-          <Sparkles className="h-3 w-3 shrink-0 text-cyan-500" />
-          {sampleProjectBusy
-            ? 'Adding Sample…'
-            : sampleProjectExists
-              ? 'Sample Added'
-              : 'Add Sample'}
-        </Button>
-        <Button
-          variant={activeView === 'history' ? 'secondary' : 'ghost'}
-          size="sm"
-          className="h-7 justify-start gap-1.5 px-2 text-[10px]"
-          onClick={onOpenHistory}
-        >
-          <History className="h-3 w-3" /> History
-        </Button>
-      </div>
+      {!sampleProjectExists && (
+        <div className="shrink-0 border-t border-border px-2 py-1.5">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 w-full justify-start gap-1.5 px-2 text-[10px]"
+            onClick={onAddSampleProject}
+            disabled={sampleProjectBusy}
+          >
+            <Sparkles className="h-3 w-3 shrink-0 text-cyan-500" />
+            {sampleProjectBusy ? 'Adding Sample…' : 'Add Sample'}
+          </Button>
+        </div>
+      )}
 
-      <div className="shrink-0 space-y-2 border-t border-border bg-muted/15 p-3">
+      <div className="shrink-0 space-y-2 border-t border-border bg-muted/15 p-2.5">
         <div>
-          <div className="mb-1.5 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              <Database className="h-3 w-3" /> Environment
-            </div>
-            <span className="flex items-center gap-1 text-[9px] font-medium text-emerald-600 dark:text-emerald-400">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> active
-            </span>
+          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Environment
           </div>
           <div className="flex gap-1.5">
             <Select
@@ -299,6 +278,9 @@ export function Sidebar({
                 ))}
               </SelectContent>
             </Select>
+            <Button variant="outline" size="icon" className="h-7 w-7 shrink-0" title="Global variables" onClick={onGlobalVars}>
+              <Globe className="h-3 w-3" />
+            </Button>
             <Button variant="outline" size="icon" className="h-7 w-7 shrink-0" title="Manage environments" onClick={onManageEnv}>
               <Settings className="h-3 w-3" />
             </Button>
@@ -307,10 +289,6 @@ export function Sidebar({
             {config.base_url || 'base url not set'}
           </div>
         </div>
-
-        <Button variant="ghost" size="sm" className="h-7 w-full justify-start gap-1.5 px-2 text-[10px]" onClick={onGlobalVars}>
-          <Globe className="h-3 w-3" /> Global Variables
-        </Button>
 
         <div className="grid grid-cols-2 gap-1.5">
           <Button onClick={onNewEndpoint} className="h-8 gap-1.5 px-2 text-[10px]" size="sm">
@@ -328,38 +306,30 @@ export function Sidebar({
           )}
         </div>
 
-        {onOpenMcp && (
-          <button
-            onClick={onOpenMcp}
-            className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <Plug className="h-3 w-3" />
-            <span className="font-medium">MCP Server</span>
-            <span className="ml-auto text-[9px]">AI clients</span>
-          </button>
-        )}
-        {onOpenCli && (
-          <button
-            onClick={onOpenCli}
-            className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <SquareTerminal className="h-3 w-3" />
-            <span className="font-medium">Beacon CLI</span>
-            <span className="ml-auto text-[9px]">CI and terminal</span>
-          </button>
-        )}
-        {onOpenGateway && (
-          <button
-            onClick={onOpenGateway}
-            className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <Bot className="h-3 w-3" />
-            <span className="font-medium">AI Gateway</span>
-            <span className="ml-auto text-[9px]">LLM proxy</span>
-          </button>
-        )}
-        <div className="pt-0.5 text-center text-[9px] text-muted-foreground/70">
-          Beacon{version ? ` v${version}` : ''}
+        <div className="flex items-center gap-0.5">
+          {onOpenMcp && (
+            <Button size="icon" variant="ghost" className="h-7 w-7" title="MCP Server" onClick={onOpenMcp}>
+              <Plug className="h-3.5 w-3.5" />
+            </Button>
+          )}
+          {onOpenCli && (
+            <Button size="icon" variant={activeView === 'cli' ? 'secondary' : 'ghost'} className="h-7 w-7" title="Beacon CLI" onClick={onOpenCli}>
+              <SquareTerminal className="h-3.5 w-3.5" />
+            </Button>
+          )}
+          {onOpenGateway && (
+            <Button size="icon" variant={activeView === 'gateway' ? 'secondary' : 'ghost'} className="h-7 w-7" title="AI Gateway" onClick={onOpenGateway}>
+              <Bot className="h-3.5 w-3.5" />
+            </Button>
+          )}
+          {onOpenSecurity && (
+            <Button size="icon" variant={activeView === 'security' ? 'secondary' : 'ghost'} className="h-7 w-7" title="Security Audit & Capture Proxy" onClick={onOpenSecurity}>
+              <ShieldCheck className="h-3.5 w-3.5" />
+            </Button>
+          )}
+          <span className="ml-auto pr-1 text-[9px] text-muted-foreground/70">
+            {version ? `v${version}` : ''}
+          </span>
         </div>
       </div>
         </div>

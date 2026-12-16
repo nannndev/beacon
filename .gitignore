@@ -42,6 +42,11 @@ ENV/
 **/config/sharing-identity/
 **/config/gateway.db*
 **/config/gateway.key
+**/config/github.json
+**/config/security.db*
+**/config/security_blobs/
+**/config/traffic.db*
+**/config/proxy_ca_*.pem
 *.log
 results/
 

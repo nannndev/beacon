@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 
-export type AppView = 'workspace' | 'history' | 'mcp' | 'cli' | 'gateway'
+export type AppView = 'workspace' | 'history' | 'mcp' | 'cli' | 'gateway' | 'security'
 
 export function parseAppView(pathname: string, search: string): { view: AppView; runId: string | null } {
   const params = new URLSearchParams(search)
@@ -9,6 +9,7 @@ export function parseAppView(pathname: string, search: string): { view: AppView;
   if (pathname === '/mcp') return { view: 'mcp', runId: null }
   if (pathname === '/cli') return { view: 'cli', runId: null }
   if (pathname === '/ai-gateway') return { view: 'gateway', runId: null }
+  if (pathname === '/security') return { view: 'security', runId: null }
   return { view: 'workspace', runId: null }
 }
 
@@ -39,6 +40,8 @@ export function useAppView() {
           ? '/cli'
         : view === 'gateway'
           ? '/ai-gateway'
+        : view === 'security'
+          ? '/security'
         : '/'
     window.history.pushState({}, '', url)
     setState({ view, runId: view === 'history' ? runId || null : null })
@@ -51,5 +54,6 @@ export function useAppView() {
     openMcp: () => navigate('mcp'),
     openCli: () => navigate('cli'),
     openGateway: () => navigate('gateway'),
+    openSecurity: () => navigate('security'),
   }
 }

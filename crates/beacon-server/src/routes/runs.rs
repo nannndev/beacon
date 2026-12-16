@@ -37,6 +37,7 @@ pub async fn send_single(
         }
     };
 
+    let inherited_auth = test.inherited_auth.clone();
     if let Some(draft) = payload.get("draft").and_then(|d| d.as_object()) {
         let mut test_json = serde_json::to_value(&test).unwrap_or(json!({}));
         if let Some(obj) = test_json.as_object_mut() {
@@ -56,6 +57,7 @@ pub async fn send_single(
                 ));
             }
         }
+        test.inherited_auth = inherited_auth;
     }
 
     let config = {
@@ -67,7 +69,7 @@ pub async fn send_single(
     let output = match tester.execute_single().await {
         Ok(out) => out,
         Err(err) => {
-            return Ok(Json(json!({
+            let failed = json!({
                 "ok": false,
                 "error": err,
                 "status": 0,
@@ -79,7 +81,9 @@ pub async fn send_single(
                 "assertions": [],
                 "extracted": [],
                 "passed": false,
-            })));
+            });
+            crate::sends::record(&test_id, &failed);
+            return Ok(Json(failed));
         }
     };
 
@@ -114,6 +118,7 @@ pub async fn send_single(
         "attempts": 1,
     });
 
+    crate::sends::record(&test_id, &res_json);
     Ok(Json(res_json))
 }
 

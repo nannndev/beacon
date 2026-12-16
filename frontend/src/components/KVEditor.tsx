@@ -31,7 +31,7 @@ function toStringRecord(data: Record<string, any>): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(data || {})) {
     if (k === '') continue
-    out[k] = typeof v === 'string' ? v : JSON.stringify(v)
+    out[k] = v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v)
   }
   return out
 }
@@ -40,7 +40,7 @@ function recordToRows(data: Record<string, any>): KVRow[] {
   return Object.entries(data || {}).map(([k, v]) => ({
     id: nextRowId(),
     key: k,
-    value: typeof v === 'string' ? v : JSON.stringify(v),
+    value: v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v),
   }))
 }
 
@@ -80,6 +80,8 @@ export function KVEditor({ data, onChange, label, allowJson = true, maskSensitiv
   const [jsonError, setJsonError] = useState('')
   const [revealed, setRevealed] = useState<Set<string>>(() => new Set())
   const lastEmittedRef = useRef<string>(canonicalize(data))
+  const rowsRef = useRef<KVRow[]>(rows)
+  rowsRef.current = rows
 
   // Sync from outer `data` only when it changed externally (e.g. switching environments,
   // loading an endpoint, or importing), so in-progress empty/duplicate rows stay intact.
@@ -87,13 +89,16 @@ export function KVEditor({ data, onChange, label, allowJson = true, maskSensitiv
     const incoming = canonicalize(data)
     if (incoming !== lastEmittedRef.current) {
       lastEmittedRef.current = incoming
-      setRows(recordToRows(data))
+      const next = recordToRows(data)
+      rowsRef.current = next
+      setRows(next)
       setJsonText(JSON.stringify(toStringRecord(data), null, 2))
       setJsonError('')
     }
   }, [data])
 
   const emitRows = (nextRows: KVRow[]) => {
+    rowsRef.current = nextRows
     setRows(nextRows)
     const nextRecord = rowsToRecord(nextRows)
     lastEmittedRef.current = canonicalize(nextRecord)
@@ -101,16 +106,18 @@ export function KVEditor({ data, onChange, label, allowJson = true, maskSensitiv
   }
 
   const updateRow = (id: string, field: 'key' | 'value', nextVal: string) => {
-    const nextRows = rows.map((row) => (row.id === id ? { ...row, [field]: nextVal } : row))
+    const nextRows = rowsRef.current.map((row) => (row.id === id ? { ...row, [field]: nextVal } : row))
     emitRows(nextRows)
   }
 
   const addEntry = () => {
-    setRows((prev) => [...prev, { id: nextRowId(), key: '', value: '' }])
+    const next = [...rowsRef.current, { id: nextRowId(), key: '', value: '' }]
+    rowsRef.current = next
+    setRows(next)
   }
 
   const removeEntry = (id: string) => {
-    const nextRows = rows.filter((row) => row.id !== id)
+    const nextRows = rowsRef.current.filter((row) => row.id !== id)
     emitRows(nextRows)
   }
 
@@ -242,6 +249,10 @@ export function KVEditor({ data, onChange, label, allowJson = true, maskSensitiv
                 <div className="flex items-center gap-2">
                   <Input
                     value={row.key}
+                    autoComplete="off"
+                    spellCheck={false}
+                    data-1p-ignore="true"
+                    data-lpignore="true"
                     onChange={(e) => updateRow(row.id, 'key', e.target.value)}
                     placeholder="Key"
                     className={`h-8 flex-1 font-mono text-xs ${isDuplicate ? 'border-amber-500/60 focus-visible:ring-amber-500' : ''}`}
@@ -249,6 +260,10 @@ export function KVEditor({ data, onChange, label, allowJson = true, maskSensitiv
                   <div className="relative flex-1">
                     <Input
                       type={isSensitive && !isRevealed ? 'password' : 'text'}
+                      autoComplete={isSensitive && !isRevealed ? 'new-password' : 'off'}
+                      spellCheck={false}
+                      data-1p-ignore="true"
+                      data-lpignore="true"
                       value={valStr}
                       onChange={(e) => updateRow(row.id, 'value', e.target.value)}
                       placeholder="Value (use {{var}} for dynamic)"

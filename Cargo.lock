@@ -273,7 +273,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "beacon-agent"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "async-stream",
  "axum",
@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "beacon-cli"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "base64 0.22.1",
  "beacon-core",
@@ -308,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "beacon-core"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "beacon-gateway"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "aes-gcm",
  "async-trait",
@@ -352,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "beacon-mcp"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "beacon-agent",
  "beacon-core",
@@ -366,14 +366,61 @@ dependencies = [
 ]
 
 [[package]]
+name = "beacon-proxy"
+version = "0.13.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "parking_lot",
+ "rcgen",
+ "regex",
+ "reqwest",
+ "rusqlite",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "beacon-sec"
+version = "0.13.0"
+dependencies = [
+ "axum",
+ "beacon-core",
+ "beacon-gateway",
+ "chrono",
+ "hex",
+ "parking_lot",
+ "regex",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "beacon-server"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
  "beacon-agent",
  "beacon-core",
  "beacon-gateway",
+ "beacon-proxy",
+ "beacon-sec",
  "chrono",
  "futures",
  "hex",

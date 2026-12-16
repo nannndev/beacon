@@ -28,7 +28,7 @@ import { PayloadEditor } from './PayloadEditor'
 import { JsonCodeEditor } from './JsonCodeEditor'
 import { toast } from './ui/toast'
 import { TestConfig, Endpoint, type RequestOptions } from '../types'
-import { api, type SendResponse } from '../lib/api'
+import { api, type SendRecord, type SendResponse } from '../lib/api'
 import { CodeSnippetDialog } from './dialogs/CodeSnippetDialog'
 import { CurlImportDialog } from './dialogs/CurlImportDialog'
 import { useConfirmDialog } from './ui/confirm-dialog'
@@ -42,6 +42,8 @@ import { AssertionsEditor, type Assertion } from './AssertionsEditor'
 import { QueryParamsEditor } from './QueryParamsEditor'
 import { parseQueryParams } from '../lib/queryParams'
 import { DYNAMIC_HELPERS, isGeneratorName } from '../lib/templateTokens'
+import { addExample, captureExample, patchActive, selectExample } from '../lib/mockExamples'
+import { diffLines, headerDiff, prettyBody, type DiffLine } from '../lib/sendDiff'
 
 interface Props {
   testId: string | null
@@ -60,7 +62,17 @@ interface Props {
   onDirtyChange?: (dirty: boolean) => void
 }
 
-type AuthType = 'none' | 'inherit' | 'bearer' | 'apikey' | 'basic' | 'custom'
+type AuthType = 'none' | 'inherit' | 'bearer' | 'apikey' | 'basic' | 'custom' | 'oauth2'
+type EditorSection = 'request' | 'auth' | 'headers' | 'tests' | 'scripts' | 'mock'
+
+const EDITOR_SECTIONS: { id: EditorSection; label: string }[] = [
+  { id: 'request', label: 'Request' },
+  { id: 'auth', label: 'Auth' },
+  { id: 'headers', label: 'Headers' },
+  { id: 'tests', label: 'Tests' },
+  { id: 'scripts', label: 'Scripts' },
+  { id: 'mock', label: 'Mock' },
+]
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 const BODY_TYPES = [
@@ -115,6 +127,11 @@ function getDefaultForm() {
 export default function EndpointEditor({ testId, config, projectId, currentProjectName, currentEnvName, onCaptureVariable, onClose, onSave, active = true, onDirtyChange }: Props) {
   const [form, setForm] = useState<any>(getDefaultForm())
   const [authType, setAuthType] = useState<AuthType>('inherit')
+  const [section, setSection] = useState<EditorSection>('request')
+  const [sends, setSends] = useState<SendRecord[]>([])
+  const [compareOn, setCompareOn] = useState(false)
+  const [compareAt, setCompareAt] = useState<number[]>([])
+  const [signingIn, setSigningIn] = useState(false)
   const [isSnippetDialogOpen, setIsSnippetDialogOpen] = useState(false)
   const [isCurlImportOpen, setIsCurlImportOpen] = useState(false)
   const [backendBaseUrl, setBackendBaseUrl] = useState('')
@@ -228,6 +245,16 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
     }
     setLoadGen((g) => g + 1)
   }, [testId, savedKey])
+
+  useEffect(() => {
+    if (!testId) {
+      setSends([])
+      return
+    }
+    let cancelled = false
+    api.listSends(testId).then((res) => { if (!cancelled) setSends(res.items || []) }).catch(() => { if (!cancelled) setSends([]) })
+    return () => { cancelled = true }
+  }, [testId, response])
 
   // Unsaved-change tracking: the baseline is captured on the render after the
   // form is (re)loaded (a load bumps `loadGen`; the render that sees the new
@@ -369,8 +396,63 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
         return { type, in: 'header', key: parts.header ?? apiKeyHeader, value: `{{${token}}}` }
       case 'custom':
         return { type, header: 'Authorization', value: `{{${token}}}` }
+      case 'oauth2':
+        return {
+          type,
+          grant: form.auth?.grant || 'client_credentials',
+          token_url: form.auth?.token_url || '',
+          auth_url: form.auth?.auth_url || '',
+          client_id: form.auth?.client_id || '',
+          client_secret: form.auth?.client_secret || '',
+          scope: form.auth?.scope || '',
+          token_var: form.auth?.token_var || 'access_token',
+        }
       default:
         return { type }
+    }
+  }
+
+  const setOauth = (patch: Record<string, string>) => {
+    setAuthType('oauth2')
+    setForm((prev: any) => {
+      const rest = { ...(prev.headers || {}) }
+      delete rest.Authorization
+      return {
+        ...prev,
+        headers: rest,
+        auth: {
+          type: 'oauth2',
+          grant: 'client_credentials',
+          token_var: 'access_token',
+          ...(prev.auth?.type === 'oauth2' ? prev.auth : {}),
+          ...patch,
+        },
+      }
+    })
+  }
+
+  const signIn = async () => {
+    const auth = form.auth || {}
+    const popup = window.open('about:blank', 'beacon-oauth')
+    setSigningIn(true)
+    try {
+      const started = await api.oauthStart({
+        auth_url: auth.auth_url || '',
+        token_url: auth.token_url || '',
+        client_id: auth.client_id || '',
+        client_secret: auth.client_secret || '',
+        scope: auth.scope || '',
+        token_var: auth.token_var || 'access_token',
+      })
+      if (popup) popup.location.href = started.url
+      else window.open(started.url, '_blank', 'noopener')
+      const done = await api.oauthFinish(started.id)
+      toast.success(`Stored {{${done.token_var}}} for the next request`)
+    } catch (e: any) {
+      popup?.close()
+      toast.error(e?.message || 'Sign-in failed')
+    } finally {
+      setSigningIn(false)
     }
   }
 
@@ -490,15 +572,14 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
       bodyStr = res.body
     }
     const contentType = res.headers?.['content-type'] || res.headers?.['Content-Type'] || res.content_type || 'application/json'
-    const newMock = {
-      enabled: true,
+    const newMock = captureExample(form.mock_response, {
       status: res.status || 200,
       headers: {
         'Content-Type': contentType,
         ...(form.mock_response?.headers || {}),
       },
       body: bodyStr,
-    }
+    })
     handleChange('mock_response', newMock)
     if (testId) {
       try {
@@ -736,9 +817,24 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
         </div>
       </div>
 
-      <div className="endpoint-editor-grid px-3 pb-8 pt-4">
+      <div className="editor-sectioned px-3 pb-8 pt-4" data-editor-tab={section}>
+        <div role="tablist" aria-label="Request sections" className="mb-3 flex flex-wrap gap-1">
+          {EDITOR_SECTIONS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={section === item.id}
+              onClick={() => setSection(item.id)}
+              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${section === item.id ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      <div className="endpoint-editor-grid">
         <aside className="space-y-3">
-          <Panel title="Request" icon={<Globe2 className="h-4 w-4" />}>
+          <Panel title="Request" section="request" icon={<Globe2 className="h-4 w-4" />}>
             <div className="space-y-2.5">
               <Field label="Target type">
                 <div className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-muted/35 p-1">
@@ -865,7 +961,7 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
             </div>
           </Panel>
 
-          <Panel title="Authorization" icon={<KeyRound className="h-4 w-4" />}>
+          <Panel title="Authorization" section="auth" icon={<KeyRound className="h-4 w-4" />}>
             <div className="space-y-3">
               <Field label="Auth type">
                 <select
@@ -880,6 +976,7 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
                   <option value="apikey">API key</option>
                   <option value="basic">Basic auth</option>
                   <option value="custom">Custom</option>
+                  <option value="oauth2">OAuth 2.0</option>
                 </select>
               </Field>
 
@@ -911,6 +1008,54 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
                     placeholder="X-API-Key"
                   />
                 </Field>
+              )}
+
+              {authType === 'oauth2' && (
+                <div className="space-y-2">
+                  <Field label="Grant">
+                    <select
+                      aria-label="OAuth grant"
+                      value={form.auth?.grant || 'client_credentials'}
+                      onChange={(e) => setOauth({ grant: e.target.value })}
+                      className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                    >
+                      <option value="client_credentials">Client credentials</option>
+                      <option value="authorization_code">Authorization code</option>
+                    </select>
+                  </Field>
+                  <Field label="Token URL">
+                    <Input value={form.auth?.token_url || ''} onChange={(e) => setOauth({ token_url: e.target.value })} className="h-9 font-mono text-xs" placeholder="https://idp.example/oauth/token" />
+                  </Field>
+                  {(form.auth?.grant || 'client_credentials') === 'authorization_code' && (
+                    <Field label="Authorization URL">
+                      <Input value={form.auth?.auth_url || ''} onChange={(e) => setOauth({ auth_url: e.target.value })} className="h-9 font-mono text-xs" placeholder="https://idp.example/oauth/authorize" />
+                    </Field>
+                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    <Field label="Client ID">
+                      <Input value={form.auth?.client_id || ''} onChange={(e) => setOauth({ client_id: e.target.value })} className="h-9 font-mono text-xs" placeholder="{{client_id}}" />
+                    </Field>
+                    <Field label="Client secret">
+                      <Input value={form.auth?.client_secret || ''} onChange={(e) => setOauth({ client_secret: e.target.value })} className="h-9 font-mono text-xs" placeholder="{{client_secret}}" />
+                    </Field>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Field label="Scope">
+                      <Input value={form.auth?.scope || ''} onChange={(e) => setOauth({ scope: e.target.value })} className="h-9 font-mono text-xs" placeholder="read write" />
+                    </Field>
+                    <Field label="Save token as">
+                      <Input value={form.auth?.token_var || 'access_token'} onChange={(e) => setOauth({ token_var: e.target.value })} className="h-9 font-mono text-xs" placeholder="access_token" />
+                    </Field>
+                  </div>
+                  {(form.auth?.grant || '') === 'authorization_code' && (
+                    <Button type="button" variant="outline" size="sm" disabled={signingIn} onClick={() => void signIn()}>
+                      {signingIn ? 'Waiting for the browser…' : 'Sign in'}
+                    </Button>
+                  )}
+                  <p className="text-[11px] leading-5 text-muted-foreground">
+                    Client credentials fetches a token on Send. Authorization code uses Sign in once, then refreshes from {`{{${form.auth?.token_var || 'access_token'}_refresh}}`}.
+                  </p>
+                </div>
               )}
 
               {authType === 'basic' && (
@@ -949,6 +1094,10 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
                   <code className="break-all font-mono">Authorization: {`{{${authVar}}}`}</code>
                 ) : form.headers?.Authorization ? (
                   <code className="break-all font-mono">{form.headers.Authorization}</code>
+                ) : authType === 'oauth2' ? (
+                  <span className="text-muted-foreground">
+                    Sent as <code className="font-mono">Authorization: Bearer {`{{${form.auth?.token_var || 'access_token'}}}`}</code> after the token is fetched or refreshed.
+                  </span>
                 ) : authType === 'inherit' ? (
                   <span className="text-emerald-600 dark:text-emerald-400">
                     Using auth from the enclosing folder, or the project when the folder sets none.
@@ -960,7 +1109,7 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
             </div>
           </Panel>
 
-          <Panel title="Request settings" icon={<Timer className="h-4 w-4" />}>
+          <Panel title="Request settings" section="request" icon={<Timer className="h-4 w-4" />}>
             <div className="space-y-3">
               <Field label="Timeout (seconds)">
                 <Input
@@ -1011,10 +1160,31 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
                   Routes HTTP and HTTPS through this proxy (e.g. Charles or Burp). Supports {'{{variables}}'}: keep credentials in one so they stay out of shared project files.
                 </p>
               </Field>
+              <Field label="Client certificate">
+                <Input
+                  aria-label="Client certificate file"
+                  value={requestOptions.client_cert ?? ''}
+                  onChange={(e) => setRequestOption('client_cert', e.target.value)}
+                  placeholder="/path/to/client.pem"
+                  className="h-9 font-mono text-xs"
+                />
+              </Field>
+              <Field label="Client private key">
+                <Input
+                  aria-label="Client private key file"
+                  value={requestOptions.client_key ?? ''}
+                  onChange={(e) => setRequestOption('client_key', e.target.value)}
+                  placeholder="/path/to/client.key"
+                  className="h-9 font-mono text-xs"
+                />
+                <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
+                  Mutual TLS. Both files are PEM, and the key is PKCS#8 (`BEGIN PRIVATE KEY`). Paths can use {'{{variables}}'}.
+                </p>
+              </Field>
             </div>
           </Panel>
 
-          <Panel title="Dynamic helpers" icon={<Sparkles className="h-4 w-4" />}>
+          <Panel title="Dynamic helpers" section="request" icon={<Sparkles className="h-4 w-4" />}>
             <div className="mb-2 flex items-center justify-between gap-2">
               <p className="text-[10px] leading-relaxed text-muted-foreground">
                 Regenerated fresh on every request. Click to copy the token.
@@ -1050,7 +1220,7 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
         </aside>
 
         <main className="min-w-0 space-y-4">
-          <div className="overflow-hidden rounded-xl border border-border bg-card">
+          <div data-editor-panel="request" className="overflow-hidden rounded-xl border border-border bg-card">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/25 px-4 py-3">
               <div>
                 <div className="flex items-center gap-2">
@@ -1135,7 +1305,7 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
           </div>
 
           {!isWebTarget && (
-            <Panel title="Query parameters" icon={<SlidersHorizontal className="h-4 w-4" />}>
+            <Panel title="Query parameters" section="request" icon={<SlidersHorizontal className="h-4 w-4" />}>
               <p className="mb-3 text-[11px] leading-5 text-muted-foreground">
                 Paste a URL with <code className="font-mono text-foreground">?key=value</code> above and rows appear automatically. Changes here update the URL immediately.
               </p>
@@ -1144,7 +1314,7 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
           )}
 
           {!isWsTarget && (
-            <Panel title="Pre-request Script" icon={<Terminal className="h-4 w-4" />}>
+            <Panel title="Scripts" section="scripts" icon={<Terminal className="h-4 w-4" />}>
               <div className="mb-2 flex flex-wrap gap-1.5">
                 {[
                   { label: 'Timestamp', snippet: 'beacon.environment.set("timestamp", str(time.time()))' },
@@ -1173,23 +1343,35 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
                 spellCheck={false}
                 className="w-full font-mono text-xs p-3 border border-border rounded-lg bg-[#07090d] text-slate-300 placeholder:text-muted-foreground/40 focus:outline-none focus:ring-1 focus:ring-cyan-500 resize-y min-h-[180px]"
               />
+              <p className="mb-2 mt-4 text-[11px] text-muted-foreground">Runs after the response arrives. <code className="font-mono">beacon.response.status</code>, <code className="font-mono">.json</code>, <code className="font-mono">.body</code>, and <code className="font-mono">.headers</code> are available. Use <code className="font-mono">beacon.environment.set</code> to keep a value for the next request.</p>
+              <textarea
+                value={form.post_request_script || ''}
+                onChange={(e) => handleChange('post_request_script', e.target.value)}
+                placeholder={'beacon.environment.set("last_id", str(beacon.response.json.get("id")))'}
+                rows={6}
+                spellCheck={false}
+                className="w-full font-mono text-xs p-3 border border-border rounded-lg bg-[#07090d] text-slate-300 placeholder:text-muted-foreground/40 focus:outline-none focus:ring-1 focus:ring-cyan-500 resize-y min-h-[120px]"
+              />
             </Panel>
           )}
 
-          <div className="grid gap-4 2xl:grid-cols-2">
+          <div data-editor-panel="headers" className="grid gap-4 2xl:grid-cols-2">
             <Panel title="Headers" icon={<Braces className="h-4 w-4" />}>
               <KVEditor data={form.headers || {}} onChange={(h) => handleChange('headers', h)} />
             </Panel>
             <Panel title="Cookies" icon={<Cookie className="h-4 w-4" />}>
+              <p className="mb-2 text-[11px] leading-5 text-muted-foreground">
+                Cookies you type here are sent only on this request. A Set-Cookie from a response is stored automatically and sent on later requests to the same host, unless this request sets its own Cookie header.
+              </p>
               <KVEditor data={form.cookies || {}} onChange={(c) => handleChange('cookies', c)} />
             </Panel>
           </div>
 
-          <Panel title="Assertions" icon={<ShieldCheck className="h-4 w-4" />}>
+          <Panel title="Assertions" section="tests" icon={<ShieldCheck className="h-4 w-4" />}>
             <AssertionsEditor value={form.assertions || []} onChange={(a) => handleChange('assertions', a)} />
           </Panel>
 
-          <Panel title="Response Example & Mock Baseline" icon={<Shuffle className="h-4 w-4" />}>
+          <Panel title="Response Example & Mock Baseline" section="mock" icon={<Shuffle className="h-4 w-4" />}>
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1221,6 +1403,29 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
 
               {form.mock_response?.enabled && (
                 <div className="space-y-4 border-t border-border pt-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(form.mock_response.examples?.length ? form.mock_response.examples : [{ name: String(form.mock_response.status || 200), status: form.mock_response.status || 200 }]).map((example, index) => {
+                      const selected = (form.mock_response?.active ?? 0) === index || (!form.mock_response?.examples?.length && index === 0)
+                      return (
+                        <button
+                          key={`${example.status}-${index}`}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => handleChange('mock_response', selectExample(form.mock_response, index))}
+                          className={`rounded-md border px-2 py-1 font-mono text-[10px] ${selected ? 'border-cyan-500/40 bg-cyan-500/10 text-foreground' : 'border-border text-muted-foreground'}`}
+                        >
+                          {example.name || example.status}
+                        </button>
+                      )
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => handleChange('mock_response', addExample(form.mock_response))}
+                      className="rounded-md border border-dashed border-border px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground"
+                    >
+                      Add example
+                    </button>
+                  </div>
                   <div className="grid grid-cols-4 gap-3">
                     <div className="col-span-1">
                       <Label className="text-[10px] font-bold uppercase text-muted-foreground">Status Code</Label>
@@ -1228,8 +1433,8 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
                         type="number"
                         value={form.mock_response?.status ?? 200}
                         onChange={(e) => {
-                          const mock = form.mock_response || { enabled: true, headers: {}, body: '' }
-                          handleChange('mock_response', { ...mock, status: Number(e.target.value) || 200 })
+                          const mock = form.mock_response || { enabled: true, status: 200, headers: {}, body: '' }
+                          handleChange('mock_response', patchActive(mock, { status: Number(e.target.value) || 200 }))
                         }}
                         className="h-8 text-xs font-mono mt-1"
                       />
@@ -1248,8 +1453,8 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
                       <KVEditor
                         data={form.mock_response?.headers || {}}
                         onChange={(headers) => {
-                          const mock = form.mock_response || { enabled: true, status: 200, body: '' }
-                          handleChange('mock_response', { ...mock, headers })
+                          const mock = form.mock_response || { enabled: true, status: 200, headers: {}, body: '' }
+                          handleChange('mock_response', patchActive(mock, { headers }))
                         }}
                       />
                     </div>
@@ -1261,8 +1466,8 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
                       <JsonCodeEditor
                         value={form.mock_response?.body || ''}
                         onChange={(body) => {
-                          const mock = form.mock_response || { enabled: true, status: 200, headers: {} }
-                          handleChange('mock_response', { ...mock, body })
+                          const mock = form.mock_response || { enabled: true, status: 200, headers: {}, body: '' }
+                          handleChange('mock_response', patchActive(mock, { body }))
                         }}
                         fileName="mock.response.json"
                         placeholder={'{\n  "message": "Mocked API Response",\n  "id": "{{uuid}}"\n}'}
@@ -1277,6 +1482,53 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
               )}
             </div>
           </Panel>
+
+          {sends.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Recent sends</span>
+                <button
+                  type="button"
+                  aria-pressed={compareOn}
+                  onClick={() => { setCompareOn((on) => !on); setCompareAt([]) }}
+                  className={`rounded-md border px-2 py-1 text-[10px] ${compareOn ? 'border-cyan-500/40 bg-cyan-500/10 text-foreground' : 'border-border text-muted-foreground'}`}
+                >
+                  Compare
+                </button>
+                {sends.slice(0, 8).map((item) => {
+                  const picked = compareAt.includes(item.at)
+                  return (
+                    <button
+                      key={item.at}
+                      type="button"
+                      aria-pressed={picked}
+                      onClick={() => {
+                        if (!compareOn) {
+                          setResponse({ ok: item.ok, status: item.status, time_ms: item.time_ms || 0, body: item.body, headers: item.headers, target: item.target, error: item.error || undefined })
+                          return
+                        }
+                        setCompareAt((current) => {
+                          if (current.includes(item.at)) return current.filter((at) => at !== item.at)
+                          const next = [...current, item.at]
+                          return next.length > 2 ? next.slice(-2) : next
+                        })
+                      }}
+                      className={`rounded-md border px-2 py-1 font-mono text-[10px] ${picked ? 'border-cyan-500/50 bg-cyan-500/10 text-foreground' : item.ok ? 'border-emerald-500/30 text-emerald-600 dark:text-emerald-400' : 'border-red-500/30 text-red-600 dark:text-red-400'}`}
+                      title={item.target || item.error}
+                    >
+                      {item.status || 'err'} · {Math.round(item.time_ms || 0)}ms
+                    </button>
+                  )
+                })}
+              </div>
+              {compareOn && compareAt.length === 2 && (
+                <SendDiff
+                  left={sends.find((item) => item.at === compareAt[0])}
+                  right={sends.find((item) => item.at === compareAt[1])}
+                />
+              )}
+            </div>
+          )}
 
           {(sending || response) && isWsTarget ? (
             <WebSocketInspector response={response} loading={sending} />
@@ -1346,6 +1598,7 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
           ) : null}
         </main>
       </div>
+      </div>
       <CodeSnippetDialog
         open={isSnippetDialogOpen}
         onOpenChange={setIsSnippetDialogOpen}
@@ -1361,9 +1614,52 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
   )
 }
 
-function Panel({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
+function SendDiff({ left, right }: { left?: SendRecord; right?: SendRecord }) {
+  if (!left || !right) return null
+  const statusSame = left.status === right.status
+  const headersKnown = left.headers !== undefined && right.headers !== undefined
+  const bodyLines = diffLines(prettyBody(left.body || ''), prettyBody(right.body || ''))
+  const headerLines = headersKnown ? headerDiff(left.headers, right.headers) : []
   return (
-    <section className="rounded-xl border border-border bg-card">
+    <div className="overflow-hidden rounded-lg border border-border">
+      <div className="flex items-center gap-2 border-b border-border bg-muted/20 px-3 py-1.5 font-mono text-[10px]">
+        <span className={statusSame ? 'text-muted-foreground' : 'text-amber-600 dark:text-amber-400'}>
+          {left.status || 'err'} → {right.status || 'err'}
+        </span>
+        <span className="text-muted-foreground">{Math.round(left.time_ms || 0)}ms → {Math.round(right.time_ms || 0)}ms</span>
+      </div>
+      {headersKnown ? <DiffBlock title="Headers" lines={headerLines} /> : (
+        <p className="px-3 py-2 text-[10px] text-muted-foreground">Headers were not stored for one of these sends.</p>
+      )}
+      <DiffBlock title="Body" lines={bodyLines} />
+    </div>
+  )
+}
+
+function DiffBlock({ title, lines }: { title: string; lines: DiffLine[] }) {
+  const changed = lines.filter((line) => line.kind !== 'same')
+  const shown = changed.length > 0 ? lines : lines.slice(0, 8)
+  return (
+    <div className="border-t border-border">
+      <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{title}</div>
+      <pre className="max-h-48 overflow-auto px-3 pb-2 font-mono text-[10px] leading-4">
+        {shown.map((line, index) => (
+          <div
+            key={index}
+            className={line.kind === 'add' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : line.kind === 'del' ? 'bg-red-500/10 text-red-700 dark:text-red-300' : 'text-muted-foreground'}
+          >
+            {line.kind === 'add' ? '+ ' : line.kind === 'del' ? '- ' : '  '}{line.text || ' '}
+          </div>
+        ))}
+        {changed.length === 0 && <div className="text-muted-foreground">No changes.</div>}
+      </pre>
+    </div>
+  )
+}
+
+function Panel({ title, icon, children, section }: { title: string; icon: ReactNode; children: ReactNode; section?: string }) {
+  return (
+    <section data-editor-panel={section} className="rounded-xl border border-border bg-card">
       <div className="flex items-center gap-2 border-b border-border bg-muted/20 px-4 py-3">
         <span className="text-cyan-500">{icon}</span>
         <h2 className="text-sm font-bold">{title}</h2>

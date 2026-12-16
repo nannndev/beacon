@@ -409,10 +409,8 @@ jobs:
             printf '## Downloads\n\n'
             printf 'The desktop app includes the native Rust backend, MCP server, and Beacon CLI. No Python runtime is required.\n\n'
             printf -- '- **Windows 10/11 (x64):** download and run the `.exe`.\n'
-            printf -- '- **macOS (Apple Silicon):** open the `.dmg` and drag Beacon to Applications.\n'
+            printf -- '- **macOS (Apple Silicon):** open the `.dmg` and drag Beacon to Applications (signed with Developer ID and notarized by Apple).\n'
             printf -- '- **Linux (x64):** use the `.AppImage` or install the `.deb`.\n\n'
-            printf 'Beacon is not notarized on macOS yet. If Gatekeeper blocks the first launch, run:\n\n'
-            printf '```bash\nxattr -dr com.apple.quarantine /Applications/Beacon.app\n```\n\n'
             printf 'After the first install, Beacon can update itself in-app.\n'
           } > artifacts/release-notes.md
 

@@ -1,6 +1,6 @@
 [package]
 name = "beacon-server"
-version = "0.12.1"
+version = "0.13.0"
 edition = "2021"
 default-run = "beacon-server"
 
@@ -8,6 +8,8 @@ default-run = "beacon-server"
 beacon-core = { path = "../beacon-core" }
 beacon-gateway = { path = "../beacon-gateway" }
 beacon-agent = { path = "../beacon-agent" }
+beacon-sec = { path = "../beacon-sec" }
+beacon-proxy = { path = "../beacon-proxy" }
 axum = { version = "0.7", features = ["ws"] }
 tokio = { version = "1", features = ["full"] }
 tower = "0.5"

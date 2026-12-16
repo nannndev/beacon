@@ -728,3 +728,199 @@ impl ServerWorkspace {
         self.0.read().file_path.parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("config"))
     }
 }
+
+/// Full server workspace giving Beacon AI Copilot direct access to Projects/Endpoints,
+/// the `beacon-sec` Security Audit engine, and the `beacon-proxy` Capture Proxy.
+pub struct FullServerWorkspace {
+    pub inner: ServerWorkspace,
+    pub sec: beacon_sec::SecState,
+    pub proxy: beacon_proxy::ProxyState,
+}
+
+impl beacon_agent::WorkspaceOps for FullServerWorkspace {
+    fn get_config(&self) -> TestConfig { self.inner.get_config() }
+    fn get_endpoint(&self, id_or_name: &str) -> Option<EndpointTest> { self.inner.get_endpoint(id_or_name) }
+    fn list_endpoints(&self) -> Vec<EndpointTest> { self.inner.list_endpoints() }
+    fn create_endpoint(&self, test: EndpointTest) -> Result<EndpointTest, String> { self.inner.create_endpoint(test) }
+    fn update_endpoint(&self, id_or_name: &str, patch: Value) -> Result<EndpointTest, String> { self.inner.update_endpoint(id_or_name, patch) }
+    fn delete_endpoint(&self, id_or_name: &str) -> Result<String, String> { self.inner.delete_endpoint(id_or_name) }
+    fn duplicate_endpoint(&self, id_or_name: &str) -> Result<EndpointTest, String> { self.inner.duplicate_endpoint(id_or_name) }
+    fn set_variable(&self, name: &str, value: &str) -> Result<(), String> { self.inner.set_variable(name, value) }
+    fn save_extracted_variables(&self, vars: HashMap<String, String>) -> Result<(), String> { self.inner.save_extracted_variables(vars) }
+    fn list_projects(&self) -> Vec<Value> { self.inner.list_projects() }
+    fn switch_project(&self, id_or_name: &str) -> Result<Value, String> { self.inner.switch_project(id_or_name) }
+    fn create_project(&self, name: &str, base_url: &str) -> Result<Value, String> { self.inner.create_project(name, base_url) }
+    fn get_collection(&self) -> Vec<Value> { self.inner.get_collection() }
+    fn set_collection(&self, items: Vec<Value>) -> Result<(), String> { self.inner.set_collection(items) }
+    fn analyze_code<'a>(&'a self, source: &'a str, branch: Option<&'a str>) -> futures::future::BoxFuture<'a, Result<Value, String>> {
+        self.inner.analyze_code(source, branch)
+    }
+    fn import_code(&self, source: &str, project_name: &str, base_url: &str, into_active: bool, endpoints: Option<Vec<Value>>) -> Result<Value, String> {
+        self.inner.import_code(source, project_name, base_url, into_active, endpoints)
+    }
+
+    fn sec_start_audit<'a>(&'a self, args: Value) -> futures::future::BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            let target_url = args
+                .get("target_url")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| self.inner.get_config().base_url);
+            if target_url.is_empty() {
+                return Err("No target_url provided and active project has no base_url".into());
+            }
+            let goal = args
+                .get("goal")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Audit security headers, CORS policy, and exposed endpoints")
+                .to_string();
+            let mut scope = beacon_sec::guard::TargetScope::default();
+            if let Some(arr) = args.get("allowed_hosts").and_then(|v| v.as_array()) {
+                scope.allowed_hosts = arr
+                    .iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect();
+            }
+            if let Some(cm) = args.get("confirm_mutations").and_then(|v| v.as_bool()) {
+                scope.confirm_mutations = cm;
+            }
+            if let Some(bp) = args.get("block_private_ips").and_then(|v| v.as_bool()) {
+                scope.block_private_ips = bp;
+            }
+
+            let task = self.sec.store.create_task(&target_url, &goal, &target_url, scope.clone())?;
+            let st = std::sync::Arc::clone(&self.sec.store);
+            let ev = self.sec.evidence.clone();
+            let gw = self.sec.gateway.clone();
+            let tid = task.id.clone();
+            let url_c = task.target_url.clone();
+            let goal_c = task.goal.clone();
+            let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            self.sec
+                .cancel_flags
+                .lock()
+                .insert(tid.clone(), std::sync::Arc::clone(&cancel_flag));
+            let flags_map = std::sync::Arc::clone(&self.sec.cancel_flags);
+            let tid_cleanup = tid.clone();
+            tokio::spawn(async move {
+                beacon_sec::orchestrator::run_security_task(st, ev, gw, tid, url_c, goal_c, scope, cancel_flag).await;
+                flags_map.lock().remove(&tid_cleanup);
+            });
+
+            Ok(json!({
+                "status": "started",
+                "task": task,
+                "hint": "Call beacon_security_status or beacon_security_findings with this task_id to check results."
+            }))
+        })
+    }
+
+    fn sec_get_status(&self, task_id: Option<&str>) -> Result<Value, String> {
+        let pending_approvals = self.sec.store.list_approvals(task_id, Some("pending"))?;
+        if let Some(tid) = task_id {
+            let task = self
+                .sec
+                .store
+                .get_task(tid)?
+                .ok_or_else(|| format!("Security task '{tid}' not found"))?;
+            let (assets, explorations, anchors) = self.sec.store.task_graph(tid)?;
+            let audit = self.sec.store.list_audit_log(tid)?;
+            Ok(json!({
+                "task": task,
+                "assets_count": assets.len(),
+                "assets": assets.into_iter().take(40).collect::<Vec<_>>(),
+                "explorations": explorations.into_iter().take(40).collect::<Vec<_>>(),
+                "anchors_count": anchors.len(),
+                "audit_log": audit.into_iter().take(30).collect::<Vec<_>>(),
+                "pending_approvals": pending_approvals,
+            }))
+        } else {
+            let tasks = self.sec.store.list_tasks()?;
+            Ok(json!({
+                "tasks": tasks.into_iter().take(20).collect::<Vec<_>>(),
+                "pending_approvals": pending_approvals,
+            }))
+        }
+    }
+
+    fn sec_list_findings(&self, task_id: Option<&str>, severity: Option<&str>) -> Result<Value, String> {
+        let mut items = self.sec.store.list_findings(task_id)?;
+        if let Some(sev) = severity {
+            items.retain(|f| f.severity.eq_ignore_ascii_case(sev));
+        }
+        Ok(json!({
+            "count": items.len(),
+            "findings": items.into_iter().take(40).collect::<Vec<_>>(),
+        }))
+    }
+
+    fn proxy_get_status(&self, query: Option<&str>, limit: usize) -> Result<Value, String> {
+        let (running, addr, mitm) = self.proxy.controller.status();
+        let (s5_run, s5_addr, s5_conns) = self.proxy.socks5.status();
+        let exchanges = if let Some(q) = query {
+            self.proxy.store.search_bodies(q, limit.clamp(1, 100))?
+        } else {
+            self.proxy.store.list_exchanges(None, None, None, limit.clamp(1, 100))?
+        };
+        let rules = self.proxy.store.list_rules()?;
+        Ok(json!({
+            "http_proxy": { "running": running, "addr": addr, "mitm_enabled": mitm },
+            "socks5_proxy": { "running": s5_run, "addr": s5_addr, "connections": s5_conns },
+            "rules_count": rules.len(),
+            "rules": rules,
+            "exchanges_count": exchanges.len(),
+            "exchanges": exchanges,
+        }))
+    }
+
+    fn proxy_control<'a>(&'a self, action: &'a str, port: u16, mitm: bool) -> futures::future::BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            if action == "stop" {
+                let stopped = self.proxy.controller.stop();
+                Ok(json!({ "running": false, "stopped": stopped }))
+            } else {
+                let addr = self.proxy.controller.start(port, mitm, false).await?;
+                Ok(json!({ "running": true, "addr": addr, "mitm_enabled": mitm }))
+            }
+        })
+    }
+
+    fn proxy_add_rule(&self, args: Value) -> Result<Value, String> {
+        let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let phase = match args.get("phase").and_then(|v| v.as_str()).unwrap_or("request") {
+            "response" => beacon_proxy::rewrite::Phase::Response,
+            _ => beacon_proxy::rewrite::Phase::Request,
+        };
+        let host = args.get("host").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let action_type = args.get("action_type").and_then(|v| v.as_str()).unwrap_or("set_header").to_string();
+        let header_name = args.get("header_name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let value = args.get("value").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+        let rule = beacon_proxy::rewrite::RewriteRule {
+            id: 0,
+            name,
+            enabled: true,
+            phase,
+            priority: 10,
+            matchers: beacon_proxy::rewrite::Matchers {
+                host,
+                ..Default::default()
+            },
+            actions: vec![beacon_proxy::rewrite::Action {
+                action_type,
+                name: header_name,
+                regex: String::new(),
+                value,
+                sensitive: false,
+            }],
+            note: "Created by Beacon AI Copilot".into(),
+        };
+        beacon_proxy::rewrite::validate_rule(&rule)?;
+        let saved = self.proxy.store.save_rule(rule)?;
+        Ok(json!({ "status": "created", "rule": saved }))
+    }
+}

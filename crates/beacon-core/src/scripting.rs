@@ -47,11 +47,36 @@ pub async fn run_pre_request(
     body: &Value,
     variables: &HashMap<String, String>,
 ) -> Result<ScriptResult, String> {
+    run_with(script, url, method, headers, body, variables, None).await
+}
+
+/// Same sandbox as a pre-request script, with `beacon.response` filled in.
+pub async fn run_post_request(
+    script: &str,
+    url: &str,
+    method: &str,
+    headers: &HashMap<String, String>,
+    body: &Value,
+    variables: &HashMap<String, String>,
+    response: &Value,
+) -> Result<ScriptResult, String> {
+    run_with(script, url, method, headers, body, variables, Some(response)).await
+}
+
+async fn run_with(
+    script: &str,
+    url: &str,
+    method: &str,
+    headers: &HashMap<String, String>,
+    body: &Value,
+    variables: &HashMap<String, String>,
+    response: Option<&Value>,
+) -> Result<ScriptResult, String> {
     // A fresh file per run: nothing for another process to swap between runs.
     let dir = std::env::temp_dir();
     let path = dir.join(format!("beacon-script-sandbox-{}.py", uuid::Uuid::new_v4().simple()));
     std::fs::write(&path, SANDBOX_SRC).map_err(|e| format!("Could not prepare the script sandbox: {e}"))?;
-    let result = run_in(&path, &dir, script, url, method, headers, body, variables).await;
+    let result = run_in(&path, &dir, script, url, method, headers, body, variables, response).await;
     let _ = std::fs::remove_file(&path);
     result
 }
@@ -66,6 +91,7 @@ async fn run_in(
     headers: &HashMap<String, String>,
     body: &Value,
     variables: &HashMap<String, String>,
+    response: Option<&Value>,
 ) -> Result<ScriptResult, String> {
     let mut cmd = Command::new(python_cmd());
     // -I: ignore PYTHON* env vars, user site-packages and the script's directory.
@@ -86,10 +112,23 @@ async fn run_in(
         }
     })?;
 
+    let mut context = json!({ "url": url, "method": method, "headers": headers, "body": body, "variables": variables });
+    if let Some(response) = response {
+        // shortcut: scripts see at most 256KB of the body; upgrade if a test needs the tail.
+        if let Some(obj) = context.as_object_mut() {
+            let mut limited = response.clone();
+            if let Some(text) = limited.get("body").and_then(|v| v.as_str()) {
+                if text.len() > 256 * 1024 {
+                    limited["body"] = Value::String(text[..256 * 1024].to_string());
+                }
+            }
+            obj.insert("response".into(), limited);
+        }
+    }
     let request = json!({
         "script": script,
         "timeout": SCRIPT_TIMEOUT_S,
-        "context": { "url": url, "method": method, "headers": headers, "body": body, "variables": variables },
+        "context": context,
     });
     let mut stdin = child.stdin.take().ok_or("Script sandbox has no stdin")?;
     let stdout = child.stdout.take().ok_or("Script sandbox has no stdout")?;
@@ -167,5 +206,21 @@ mod tests {
         assert!(err.contains("not available"), "{err}");
         let err = run_pre_request("while True: pass", "u", "GET", &HashMap::new(), &json!({}), &vars).await.unwrap_err();
         assert!(err.contains("timed out"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn post_request_script_reads_the_response_and_sets_a_variable() {
+        if !has_python() {
+            eprintln!("skipping: no python3");
+            return;
+        }
+        let response = json!({"status": 201, "body": "{\"id\":7}", "json": {"id": 7}, "headers": {"Content-Type": "application/json"}});
+        let r = run_post_request(
+            "beacon.environment.set('made', str(beacon.response.json['id']))",
+            "http://h/p", "POST", &HashMap::new(), &json!({}), &HashMap::new(), &response,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.changed_vars.get("made").map(String::as_str), Some("7"));
     }
 }

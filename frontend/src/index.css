@@ -313,6 +313,31 @@
     hsl(var(--card));
 }
 
+/* Hide the request sections that are not the open editor tab, without
+   overriding grid/flex on the section that stays open. */
+.editor-sectioned[data-editor-tab="request"] [data-editor-panel]:not([data-editor-panel="request"]),
+.editor-sectioned[data-editor-tab="auth"] [data-editor-panel]:not([data-editor-panel="auth"]),
+.editor-sectioned[data-editor-tab="headers"] [data-editor-panel]:not([data-editor-panel="headers"]),
+.editor-sectioned[data-editor-tab="tests"] [data-editor-panel]:not([data-editor-panel="tests"]),
+.editor-sectioned[data-editor-tab="scripts"] [data-editor-panel]:not([data-editor-panel="scripts"]),
+.editor-sectioned[data-editor-tab="mock"] [data-editor-panel]:not([data-editor-panel="mock"]) {
+  display: none;
+}
+
+.editor-sectioned[data-editor-tab="headers"] .endpoint-editor-grid > aside,
+.editor-sectioned[data-editor-tab="tests"] .endpoint-editor-grid > aside,
+.editor-sectioned[data-editor-tab="scripts"] .endpoint-editor-grid > aside,
+.editor-sectioned[data-editor-tab="mock"] .endpoint-editor-grid > aside {
+  display: none;
+}
+
+.editor-sectioned[data-editor-tab="headers"] .endpoint-editor-grid,
+.editor-sectioned[data-editor-tab="tests"] .endpoint-editor-grid,
+.editor-sectioned[data-editor-tab="scripts"] .endpoint-editor-grid,
+.editor-sectioned[data-editor-tab="mock"] .endpoint-editor-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .endpoint-editor-grid {
   display: grid;
   gap: 1rem;

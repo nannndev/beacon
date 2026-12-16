@@ -65,6 +65,25 @@ pub trait WorkspaceOps: Send + Sync {
         self.set_collection(next_tree)?;
         Ok(json!(target))
     }
+    /// Security & Capture Proxy operations (implemented by FullServerWorkspace).
+    fn sec_start_audit<'a>(&'a self, _args: Value) -> futures::future::BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async { Err("Security audit engine is not available in this workspace".into()) })
+    }
+    fn sec_get_status(&self, _task_id: Option<&str>) -> Result<Value, String> {
+        Err("Security audit engine is not available in this workspace".into())
+    }
+    fn sec_list_findings(&self, _task_id: Option<&str>, _severity: Option<&str>) -> Result<Value, String> {
+        Err("Security audit engine is not available in this workspace".into())
+    }
+    fn proxy_get_status(&self, _query: Option<&str>, _limit: usize) -> Result<Value, String> {
+        Err("Capture proxy is not available in this workspace".into())
+    }
+    fn proxy_control<'a>(&'a self, _action: &'a str, _port: u16, _mitm: bool) -> futures::future::BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async { Err("Capture proxy is not available in this workspace".into()) })
+    }
+    fn proxy_add_rule(&self, _args: Value) -> Result<Value, String> {
+        Err("Capture proxy is not available in this workspace".into())
+    }
 }
 
 /// Fallback read-only workspace adapter wrapping a TestConfig clone.
@@ -561,6 +580,99 @@ pub fn agent_tool_definitions() -> Vec<Value> {
                         }
                     },
                     "required": ["source"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "beacon_security_audit",
+                "description": "Start a scoped security audit task (checks security headers, CORS reflection, exposed .env/OpenAPI/GraphQL, plus AI follow-up probes) on target_url (defaults to active project's base_url).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "target_url": { "type": "string", "description": "Authorized target URL (optional; uses active project base_url if omitted)" },
+                        "goal": { "type": "string", "description": "Audit objective" },
+                        "allowed_hosts": { "type": "array", "items": { "type": "string" }, "description": "Optional host allowlist" },
+                        "confirm_mutations": { "type": "boolean", "description": "Pause for human approval on POST/PUT/PATCH/DELETE" },
+                        "block_private_ips": { "type": "boolean", "description": "Block loopback/private IPs" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "beacon_security_status",
+                "description": "List security audit tasks, or inspect a specific task's Asset Graph, Exploration Graph, Guard Audit Log, and pending human-in-the-loop approvals.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "task_id": { "type": "string", "description": "Optional task ID to inspect in detail" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "beacon_security_findings",
+                "description": "List recorded security findings with severity, status, evidence, remediation, and HTTP receipt summaries.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "task_id": { "type": "string", "description": "Optional task ID filter" },
+                        "severity": { "type": "string", "enum": ["critical", "high", "medium", "low", "info"] }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "beacon_proxy_inspect",
+                "description": "Inspect the local HTTP/HTTPS MITM Capture Proxy & SOCKS5 status, active rewrite rules, and search recent captured HTTP exchanges.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "Optional search query matching URL, host, or request/response body" },
+                        "limit": { "type": "integer", "description": "Max captured exchanges to return (default 20)" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "beacon_proxy_control",
+                "description": "Start or stop the local HTTP/HTTPS MITM capture proxy.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": { "type": "string", "enum": ["start", "stop"] },
+                        "port": { "type": "integer", "description": "Port to bind (default 8888)" },
+                        "mitm": { "type": "boolean", "description": "Enable HTTPS MITM TLS decryption (default true)" }
+                    },
+                    "required": ["action"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "beacon_proxy_add_rule",
+                "description": "Add a live HTTP request or response rewrite rule to the capture proxy (e.g. set_header, delete_header, set_status, set_body).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string" },
+                        "phase": { "type": "string", "enum": ["request", "response"] },
+                        "host": { "type": "string", "description": "Optional host matcher (exact or *.domain.com)" },
+                        "action_type": { "type": "string", "enum": ["set_header", "delete_header", "replace_header", "set_body", "replace_body", "set_status"] },
+                        "header_name": { "type": "string" },
+                        "value": { "type": "string" }
+                    },
+                    "required": ["name", "phase", "action_type"]
                 }
             }
         }),
@@ -1218,6 +1330,46 @@ pub async fn execute_tool(name: &str, args: &Value, workspace: &dyn WorkspaceOps
             }
         }
 
+        "beacon_security_audit" => match workspace.sec_start_audit(args.clone()).await {
+            Ok(v) => v,
+            Err(e) => json!({ "error": e }),
+        },
+        "beacon_security_status" => {
+            let tid = args.get("task_id").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
+            match workspace.sec_get_status(tid) {
+                Ok(v) => v,
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "beacon_security_findings" => {
+            let tid = args.get("task_id").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
+            let sev = args.get("severity").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
+            match workspace.sec_list_findings(tid, sev) {
+                Ok(v) => v,
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "beacon_proxy_inspect" => {
+            let q = args.get("query").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+            match workspace.proxy_get_status(q, limit) {
+                Ok(v) => v,
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "beacon_proxy_control" => {
+            let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("start");
+            let port = args.get("port").and_then(|v| v.as_u64()).unwrap_or(8888) as u16;
+            let mitm = args.get("mitm").and_then(|v| v.as_bool()).unwrap_or(true);
+            match workspace.proxy_control(action, port, mitm).await {
+                Ok(v) => v,
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "beacon_proxy_add_rule" => match workspace.proxy_add_rule(args.clone()) {
+            Ok(v) => v,
+            Err(e) => json!({ "error": e }),
+        },
         _ => json!({ "error": format!("Unknown tool: {}", name) }),
     }
 }

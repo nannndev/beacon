@@ -17,6 +17,12 @@ pub struct RequestOptions {
     pub verify_ssl: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proxy: Option<String>,
+    /// PEM certificate file. May contain `{{variables}}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_cert: Option<String>,
+    /// PEM PKCS#8 private key file. May contain `{{variables}}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_key: Option<String>,
 }
 
 pub fn normalize_request_options(raw: Option<&Value>) -> Option<RequestOptions> {
@@ -62,6 +68,21 @@ pub fn normalize_request_options(raw: Option<&Value>) -> Option<RequestOptions> 
         }
     }
 
+    if let Some(path) = obj.get("client_cert").and_then(|v| v.as_str()) {
+        let trimmed = path.trim();
+        if !trimmed.is_empty() {
+            opts.client_cert = Some(trimmed.to_string());
+            has_any = true;
+        }
+    }
+    if let Some(path) = obj.get("client_key").and_then(|v| v.as_str()) {
+        let trimmed = path.trim();
+        if !trimmed.is_empty() {
+            opts.client_key = Some(trimmed.to_string());
+            has_any = true;
+        }
+    }
+
     if has_any {
         Some(opts)
     } else {
@@ -103,6 +124,8 @@ pub struct EndpointTest {
     pub ws_message_type: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pre_request_script: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub post_request_script: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_options: Option<RequestOptions>,
     #[serde(skip)]
@@ -144,6 +167,7 @@ impl EndpointTest {
             ws_message: String::new(),
             ws_message_type: "text".to_string(),
             pre_request_script: String::new(),
+            post_request_script: String::new(),
             request_options: None,
             inherited_auth: Vec::new(),
         }
