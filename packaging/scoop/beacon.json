@@ -1,11 +1,11 @@
 {
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Native Rust API workbench, security auditor, capture proxy, AI Gateway, and MCP copilot",
   "homepage": "https://github.com/nannndev/beacon",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/nannndev/beacon/releases/download/v0.13.0/Beacon_0.13.0_x64-setup.exe#/dl.exe",
+      "url": "https://github.com/nannndev/beacon/releases/download/v0.14.0/Beacon_0.14.0_x64-setup.exe#/dl.exe",
       "hash": "REPLACE_WITH_SHA256"
     }
   },

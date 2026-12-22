@@ -66,6 +66,8 @@ import scenarioLiveLight from '../assets/screens/scenario-live-light.webp'
 import scenarioLiveDark from '../assets/screens/scenario-live-dark.webp'
 import liveMonitorLight from '../assets/screens/live-monitor-light.webp'
 import liveMonitorDark from '../assets/screens/live-monitor-dark.webp'
+import parallelRunsLight from '../assets/screens/parallel-runs-light.webp'
+import parallelRunsDark from '../assets/screens/parallel-runs-dark.webp'
 import environmentsLight from '../assets/screens/environments-light.webp'
 import environmentsDark from '../assets/screens/environments-dark.webp'
 import runHistoryLight from '../assets/screens/run-history-light.webp'
@@ -91,6 +93,7 @@ const SHOTS = {
   scenarioSetup: { light: scenarioSetupLight, dark: scenarioSetupDark },
   scenarioLive: { light: scenarioLiveLight, dark: scenarioLiveDark },
   liveMonitor: { light: liveMonitorLight, dark: liveMonitorDark },
+  parallelRuns: { light: parallelRunsLight, dark: parallelRunsDark },
   environments: { light: environmentsLight, dark: environmentsDark },
   runHistory: { light: runHistoryLight, dark: runHistoryDark },
   projectSettings: { light: projectSettingsLight, dark: projectSettingsDark },
@@ -107,7 +110,7 @@ const SUPPORT_URL =
   (import.meta as any).env?.VITE_SUPPORT_URL || 'https://buymeacoffee.com/ekaprasety8'
 const GITHUB_URL =
   (import.meta as any).env?.VITE_GITHUB_URL || 'https://github.com/nannndev/beacon'
-const RELEASE_VERSION = '0.13.0'
+const RELEASE_VERSION = '0.14.0'
 const RELEASE_URL = `${GITHUB_URL}/releases/tag/v${RELEASE_VERSION}`
 // Beacon community Discord. Override with VITE_DISCORD_URL in the root .env.
 const DISCORD_URL =
@@ -391,7 +394,7 @@ export default function LandingPage() {
               className="group mb-5 inline-flex items-center gap-2 rounded-full border border-border/70 bg-card/70 py-1 pl-1 pr-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
               <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 font-semibold text-cyan-600 dark:text-cyan-400">v{RELEASE_VERSION}</span>
-              Security Audit, HTTPS MITM Proxy &amp; AI Copilot tools
+              Parallel runs across projects &amp; WebSocket testing
               <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
             </a>
           </RevealItem>
@@ -873,7 +876,7 @@ claude mcp add beacon -- <path-to>/mcp_server
             <History className="h-7 w-7 text-cyan-500" />
             <h2 className="mt-4 text-balance text-3xl font-semibold tracking-tight md:text-4xl">What changed in {RELEASE_VERSION}</h2>
             <p className="mt-3 max-w-lg text-sm leading-6 text-muted-foreground">
-              Run scoped API security audits with linked evidence graphs, inspect live HTTP/HTTPS traffic through a built-in MITM &amp; SOCKS5 proxy, and let Beacon AI automate both.
+              Test several projects at the same time and see each one in the sidebar. WebSocket testing works again, and results now sit in a panel under your endpoints.
             </p>
             <a href={RELEASE_URL} target="_blank" rel="noopener" className="group mt-7 inline-flex items-center gap-2 text-sm font-semibold text-cyan-500 hover:text-cyan-400">
               Read the full release notes <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
@@ -882,10 +885,10 @@ claude mcp add beacon -- <path-to>/mcp_server
 
           <RevealGroup className="grid gap-px overflow-hidden rounded-3xl border border-border/70 bg-border/70" stagger={0.07}>
             {[
-              ['Scoped Security Audits', 'Launch multi-round security audits directly from your Beacon projects or environments. Inspect linked Asset & Exploration graphs, human-in-the-loop approvals, SHA-256 evidence receipts, recon ingest, and Markdown/CSV exports.'],
-              ['HTTP/HTTPS MITM & SOCKS5 Proxy', 'Start an embedded capture proxy with automatic local Root CA generation, live traffic inspection, full-body search, request/response rewrite rules, HAR 1.2 export, and one-click Save to Workspace.'],
-              ['AI Copilot Security & Proxy Tools', 'Beacon AI now includes native tools to start security audits, inspect findings, control the capture proxy, search intercepted exchanges, and create live rewrite rules straight from chat.'],
-              ['Environment Editor & Polish', 'Fixed stale-state and autocomplete bugs in the Environment editor, removed duplicate splash loading, and shipped signed & notarized macOS builds.'],
+              ['Parallel runs', 'Run a load test or scenario in each project at the same time. The sidebar marks every project that is running. Hover over it for progress and errors, or to stop that run.'],
+              ['WebSocket testing', 'Send over ws:// and wss:// again, with text or binary messages. WebSocket mode keeps one connection open per worker, reopens lost ones, and counts messages, replies, and lost connections.'],
+              ['Results panel', 'Live monitor, Scenario, and Response are tabs in a resizable panel under the endpoint list, so results are in view as soon as a run starts.'],
+              ['Projects stay separate', 'Stats, logs, responses, cookies, and refreshed tokens stay with the project that ran, even when you switch to another one during a run.'],
             ].map(([title, body]) => (
               <RevealItem key={title} className="bg-background/80 px-5 py-4 md:grid md:grid-cols-[0.35fr_0.65fr] md:gap-5">
                 <h3 className="font-semibold">{title}</h3>
@@ -1044,6 +1047,13 @@ function FeatureGallery() {
       body: 'Throughput, latency percentiles, errors, and individual responses update while the test is still moving.',
       shot: SHOTS.liveMonitor,
       alt: 'Beacon live monitor with request rate, response time, and error charts during a load run',
+    },
+    {
+      label: 'Parallel runs',
+      title: 'Test several projects at the same time.',
+      body: 'Each project runs on its own. Hover over a running project in the sidebar to check progress and errors, or to stop it.',
+      shot: SHOTS.parallelRuns,
+      alt: 'Beacon sidebar with three projects running, and a card showing the progress of one run with View results and Stop buttons',
     },
     {
       label: 'Run history',
@@ -1326,7 +1336,7 @@ function HeroProductCapture() {
           <ThemedShot
             shot={SHOTS.liveMonitor}
             alt="Beacon live monitor charting request rate and latency during a load run"
-            className="absolute left-[-24%] top-[-9%] w-[132%] max-w-none"
+            className="absolute left-[-27%] top-[-66%] w-[150%] max-w-none"
           />
         </div>
       </div>

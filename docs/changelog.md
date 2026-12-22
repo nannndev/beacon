@@ -8,6 +8,8 @@ tags and installers published in [GitHub Releases](https://github.com/nannndev/b
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-22
+
 ### Added
 
 - **Parallel runs across projects**: Each project can have its own load test or scenario in progress at the same time, with separate results and **Stop**.
