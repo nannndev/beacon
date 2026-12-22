@@ -11,7 +11,7 @@ interface SchemaField {
 interface FieldType {
   name?: string
   kind: string
-  ofType?: { name?: string; kind: string }
+  ofType?: FieldType
 }
 
 interface SchemaType {

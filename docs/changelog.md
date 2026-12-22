@@ -17,6 +17,7 @@ tags and installers published in [GitHub Releases](https://github.com/nannndev/b
 
 ### Changed
 
+- **WebSocket mode** counts every requested message and reopens a lost connection for the next one. The Live Monitor shows messages sent, replies, and lost connections, and the mode now has its own settings: connections, messages, and delay.
 - A project runs one load test or scenario at a time. Starting another there explains what is running instead of leaving the first one without a Stop button.
 - Cookies are kept per project instead of shared by every project that uses the same host. Cookies saved by earlier versions stay available to all projects until a project receives its own.
 - `/ws` accepts an optional `run_id` to receive the events of one run only.
@@ -25,6 +26,12 @@ tags and installers published in [GitHub Releases](https://github.com/nannndev/b
 
 ### Fixed
 
+- WebSocket endpoints and **WebSocket** mode work again. They failed in every version since the Rust backend. Send, scenarios, the other test modes, monitoring, and the CLI open a `ws://` or `wss://` connection per request.
+- Importing a Beacon project keeps its WebSocket endpoints, and `beacon validate` accepts them.
+- **Save to Workspace** on the Security page saves the endpoint instead of failing.
+- The AI agent sees the status, time, and assertion results of the last response. It was told that every assertion had failed.
+- Help tooltips on test mode settings appear on hover.
+- The frontend build fails on type errors. It did not check any files before.
 - Switching projects during a run no longer shows the other project's stats, logs, scenario, or response.
 - Run All and folder runs finish against the project they started in instead of failing with "Endpoint not found".
 - Values refreshed by extractors are saved to the project and environment the run started with, even after switching away.

@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react'
-import { Activity, ArrowUpRight, BarChart2, Clock, Cpu, Layers, Zap } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Activity, BarChart2, Clock, Cpu, Layers, Zap } from 'lucide-react'
 import { Card } from '../ui/card'
 import { ProviderLogo } from './ProviderLogo'
 import type { GatewayStats, GatewayUsage } from '../../types'

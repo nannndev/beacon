@@ -1332,7 +1332,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
               type="button"
               onClick={() => {
                 const nextScope = prefs.scope === 'workspace' ? 'global' : 'workspace'
-                const nextPrefs = { ...prefs, scope: nextScope }
+                const nextPrefs: AgentPreferences = { ...prefs, scope: nextScope }
                 setPrefs(nextPrefs)
                 saveAgentPreferences(nextPrefs)
                 toast.success(nextScope === 'global' ? 'Switched to Global Session (persists across projects)' : 'Switched to Workspace Scope')

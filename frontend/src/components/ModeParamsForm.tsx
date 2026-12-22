@@ -5,7 +5,7 @@ import { Label } from './ui/label'
 import {
   TestMode, ModeParams,
   LoadParams, RampParams, SpikeParams, SoakParams,
-  RateProbeParams, CapacityParams, FuzzParams, BenchmarkParams, ScenarioParams,
+  RateProbeParams, CapacityParams, FuzzParams, BenchmarkParams, ScenarioParams, WebSocketParams,
   FuzzType, MODE_DEFAULTS,
 } from '../types/testModes'
 
@@ -21,7 +21,7 @@ function N({
     <div className="min-w-0 w-full">
       <Label className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
         <span>{label}{unit ? <span className="normal-case ml-0.5 opacity-70">({unit})</span> : ''}</span>
-        {help ? <CircleHelp className="h-3 w-3 cursor-help normal-case opacity-70" aria-label={`${label}: ${help}`} title={help} /> : null}
+        {help ? <span title={help}><CircleHelp className="h-3 w-3 cursor-help normal-case opacity-70" aria-label={`${label}: ${help}`} /></span> : null}
       </Label>
       <Input
         type="number"
@@ -351,6 +351,16 @@ function ScenarioForm({ p, set, endpointCount }: { p: ScenarioParams; set: (v: S
   )
 }
 
+function WebSocketForm({ p, set }: { p: WebSocketParams; set: (v: WebSocketParams) => void }) {
+  return (
+    <ParameterGrid columns={3}>
+      <N label="Connections" value={p.concurrency}  onChange={(n) => set({ ...p, concurrency: Math.max(1, n) })} min={1} help="Each connection stays open and waits for a reply before its next message." />
+      <N label="Messages"    value={p.max_requests} onChange={(n) => set({ ...p, max_requests: Math.max(1, n) })} min={1} help="Total, shared between the connections." />
+      <N label="Delay"       value={p.delay_ms}     onChange={(n) => set({ ...p, delay_ms: Math.max(0, n) })} unit="ms" help="Pause between two messages on the same connection." />
+    </ParameterGrid>
+  )
+}
+
 // ---- Public component -------------------------------------------------------
 
 interface Props {
@@ -380,6 +390,8 @@ export function ModeParamsForm({ mode, params, onChange, endpointCount = 0 }: Pr
       return <BenchmarkForm p={params as BenchmarkParams} set={onChange} />
     case 'scenario':
       return <ScenarioForm p={params as ScenarioParams} set={onChange} endpointCount={endpointCount} />
+    case 'websocket':
+      return <WebSocketForm p={params as WebSocketParams} set={onChange} />
     default:
       return null
   }
@@ -436,6 +448,8 @@ export function estimateModeDuration(mode: TestMode, params: ModeParams['params'
       }
       case 'scenario':
         return `${(params as ScenarioParams).virtual_users * (params as ScenarioParams).iterations} journeys`
+      case 'websocket':
+        return `${(params as WebSocketParams).max_requests} messages`
       default:
         return '?'
     }

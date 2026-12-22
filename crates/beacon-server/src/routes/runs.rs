@@ -63,10 +63,16 @@ pub async fn send_single(
     }
 
     let tester = APITester::new(test, scope.config.clone(), 1, 0, 1, None);
-    let output = match tester.execute_single().await {
+    let websocket = tester.test.target_type == "websocket";
+    let result = if websocket {
+        tester.execute_ws().await.map_err(|e| (e.message, Some(e.phase)))
+    } else {
+        tester.execute_single().await.map_err(|e| (e, None))
+    };
+    let output = match result {
         Ok(out) => out,
-        Err(err) => {
-            let failed = json!({
+        Err((err, phase)) => {
+            let mut failed = json!({
                 "ok": false,
                 "error": err,
                 "status": 0,
@@ -79,6 +85,11 @@ pub async fn send_single(
                 "extracted": [],
                 "passed": false,
             });
+            if let Some(phase) = phase {
+                failed["phase"] = json!(phase);
+                failed["target_type"] = json!("websocket");
+                failed["target"] = json!(tester.test.url);
+            }
             crate::sends::record(&test_id, &failed);
             return Ok(Json(failed));
         }
@@ -96,7 +107,7 @@ pub async fn send_single(
         Some(output.assertions.iter().all(|a| a.ok))
     };
 
-    let res_json = json!({
+    let mut res_json = json!({
         "ok": output.status >= 200 && output.status < 400,
         "status": output.status,
         "time_ms": output.time_ms,
@@ -115,6 +126,17 @@ pub async fn send_single(
         "passed": all_passed,
         "attempts": 1,
     });
+    if let Some(ws) = &output.ws {
+        let details = json!({
+            "target_type": "websocket",
+            "ws_message_type": ws.message_type,
+            "ws_sent": ws.sent,
+            "ws_received_type": ws.received_type,
+            "ws_raw_bytes": ws.raw_bytes,
+            "recv_ms": ws.recv_ms.round(),
+        });
+        res_json.as_object_mut().unwrap().extend(details.as_object().unwrap().clone());
+    }
 
     crate::sends::record(&test_id, &res_json);
     Ok(Json(res_json))

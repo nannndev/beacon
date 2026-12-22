@@ -53,7 +53,7 @@ impl ValidationResult {
 
 const HTTP_METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"];
 const PAYLOAD_TYPES: &[&str] = &["json", "form", "multipart", "raw"];
-const TARGET_TYPES: &[&str] = &["api", "web"];
+const TARGET_TYPES: &[&str] = &["api", "web", "websocket"];
 
 fn assertion_operators(assertion_type: &str) -> Option<&'static [&'static str]> {
     match assertion_type {

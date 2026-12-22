@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronUp, Send, X } from 'lucide-react'
 import type { SendResponse } from '../lib/api'
 import ResponseInspector from './ResponseInspector'
+import { WebSocketInspector } from './WebSocketInspector'
 
 interface Props {
   endpointName: string
@@ -61,15 +62,19 @@ export function SendResponsePanel({
       </div>
       {!collapsed && (
         <div className="bg-muted/10 p-3">
-          <ResponseInspector
-            response={response}
-            loading={loading}
-            extractors={extractors}
-            extractDestinationName={endpointName}
-            onExtract={onExtract}
-            onSetAsExample={onSetAsExample}
-            onGenerateAssertions={onGenerateAssertions}
-          />
+          {!loading && response?.target_type === 'websocket' ? (
+            <WebSocketInspector response={response} loading={false} />
+          ) : (
+            <ResponseInspector
+              response={response}
+              loading={loading}
+              extractors={extractors}
+              extractDestinationName={endpointName}
+              onExtract={onExtract}
+              onSetAsExample={onSetAsExample}
+              onGenerateAssertions={onGenerateAssertions}
+            />
+          )}
         </div>
       )}
     </section>

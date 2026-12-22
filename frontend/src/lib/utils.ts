@@ -32,7 +32,7 @@ export function getItemsTree(items: CollectionItem[] | undefined): CollectionIte
 
 /** Collect all request endpoints under a specific folder (recursive) */
 export function collectRequestsUnderFolder(items: CollectionItem[], folderId: string): Endpoint[] {
-  const findFolder = (nodes: CollectionItem[]): CollectionItem | undefined => {
+  const findFolder = (nodes: CollectionItem[]): Extract<CollectionItem, { type: 'folder' }> | undefined => {
     for (const n of nodes) {
       if (n.type === 'folder' && n.id === folderId) return n
       if (n.type === 'folder' && n.items) {

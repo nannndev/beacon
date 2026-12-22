@@ -10,6 +10,7 @@ pub mod scripting;
 pub mod templating;
 pub mod tester;
 pub mod transport;
+pub mod ws;
 
 pub use assertions::{compare, dig, evaluate_assertions, AssertionResult, ExecutionResponseContext};
 pub use extractors::ResponseExtractor;
