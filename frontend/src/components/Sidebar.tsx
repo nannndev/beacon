@@ -27,8 +27,8 @@ interface Props {
   onOpenGateway?: () => void
   onOpenSecurity?: () => void
   onOpenHistory: () => void
-  /** Project that owns the active run. */
-  runningProjectId?: string | null
+  /** Projects with a run in progress. */
+  runningProjectIds?: string[]
   /** Runs that ended while their project was not open. */
   unseenOutcomes?: Record<string, RunOutcome>
   activeView?: 'workspace' | 'history' | 'mcp' | 'cli' | 'gateway' | 'security'
@@ -65,7 +65,7 @@ export function Sidebar({
   onSwitchProject, onNewProject, onJoinProject, onAddSampleProject, sampleProjectExists, sampleProjectBusy,
   onGlobalVars, onNewEndpoint,
   onOpenMcp, onOpenCli, onOpenGateway, onOpenSecurity, onOpenHistory, activeView = 'workspace',
-  runningProjectId = null, unseenOutcomes = {},
+  runningProjectIds = [], unseenOutcomes = {},
 }: Props) {
   const version = useAppVersion()
   const [draggedProjectId, setDraggedProjectId] = useState<string | null>(null)
@@ -181,7 +181,7 @@ export function Sidebar({
               >
                 {active && <span className="absolute -left-1.5 h-5 w-1 rounded-full bg-cyan-400" />}
                 {p.name.trim().charAt(0) || '?'}
-                <RunMark running={p.id === runningProjectId} outcome={unseenOutcomes[p.id]} compact />
+                <RunMark running={runningProjectIds.includes(p.id)} outcome={unseenOutcomes[p.id]} compact />
               </button>
             )
           })}
@@ -260,7 +260,7 @@ export function Sidebar({
                 {p.name.trim().charAt(0) || '?'}
               </span>
               <span className="min-w-0 flex-1 truncate leading-tight">{p.name}</span>
-              <RunMark running={p.id === runningProjectId} outcome={unseenOutcomes[p.id]} />
+              <RunMark running={runningProjectIds.includes(p.id)} outcome={unseenOutcomes[p.id]} />
               {active && (
                 <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{config.tests.length}</span>
               )}

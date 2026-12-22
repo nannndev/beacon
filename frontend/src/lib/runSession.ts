@@ -11,13 +11,16 @@ export interface RunOwner {
   dataset?: DatasetSpec | null
 }
 
-/** The one run Beacon allows at a time, shared by load runs and scenarios. */
-export interface RunLock {
-  current: { projectId: string; projectName: string; name: string } | null
-}
+/**
+ * Names of the runs in progress, keyed by project and shared by load runs and
+ * scenarios. Each project has one run at a time; projects can run in parallel.
+ */
+export type RunLock = Map<string, string>
 
-/** Live summary of the active run, for UI outside the project that owns it. */
+/** Live summary of a run in progress, for UI outside the project that owns it. */
 export interface ActiveRun {
+  kind: 'load' | 'scenario'
+  startedAt: number
   projectId: string
   projectName: string
   name: string
@@ -64,8 +67,8 @@ export const EMPTY_SESSION: RunSession = {
   chartPoints: [],
 }
 
-export function describeBlockingRun(run: { name: string; projectName: string }): string {
-  return `“${run.name}” is running in ${run.projectName}. Stop it before starting another run.`
+export function describeBlockingRun(name: string): string {
+  return `“${name}” is still running in this project. Stop it before starting another run.`
 }
 
 export function mergeStats(base: RunStats, current: RunStats): RunStats {

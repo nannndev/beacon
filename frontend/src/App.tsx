@@ -36,7 +36,7 @@ import type { TestData } from './components/TestDataPicker'
 import type { CloneRepositoryResult, LinkedProjectImportResult, SendResponse } from './lib/api'
 import { useRun } from './hooks/useRun'
 import { useScenarioRun, type ScenarioEndpoint } from './hooks/useScenarioRun'
-import type { RunLock, RunOutcome, RunOwner } from './lib/runSession'
+import type { ActiveRun, RunLock, RunOutcome, RunOwner } from './lib/runSession'
 import { api } from './lib/api'
 import { toast } from './components/ui/toast'
 import Onboarding from './pages/Onboarding'
@@ -183,8 +183,8 @@ function App() {
   const sendResult = sendState
   const sendingTestId = sendState?.loading ? sendState.endpointId : null
 
-  // One run at a time across the app; it belongs to the project it started in.
-  const runLock = useRef<RunLock['current']>(null)
+  // One run per project; projects run in parallel. A run belongs to the project it started in.
+  const [runLock] = useState<RunLock>(() => new Map())
   const runOwner: RunOwner = {
     projectId: currentProjectId,
     projectName: currentProject?.name || 'Project',
@@ -202,11 +202,11 @@ function App() {
     void fetchAll().catch(() => {}) // pick up any tokens the chain refreshed
   })
   const scenarioBusy = scenario.busy
-  const activeRun = run.activeRun ?? scenario.activeRun
-  const stopActiveRun = () => (scenario.activeRun ? scenario.stop() : run.stop())
-  const runBlockedReason = activeRun && activeRun.projectId !== currentProjectId
-    ? `${activeRun.name} is running in ${activeRun.projectName}`
-    : null
+  const activeRuns = [...run.activeRuns, ...scenario.activeRuns].sort((a, b) => a.startedAt - b.startedAt)
+  const currentRun = activeRuns.find((active) => active.projectId === currentProjectId)
+  const stopRun = (active: ActiveRun) => (active.kind === 'scenario' ? scenario : run).stop(active.projectId)
+  const stopCurrentRun = async () => { if (currentRun) await stopRun(currentRun) }
+  const runBlockedReason = currentRun?.stopping ? 'Waiting for the last requests to finish' : null
 
   useEffect(() => {
     setUnseenOutcomes((all) => {
@@ -335,14 +335,13 @@ function App() {
     return true
   }
 
-  // Jump from anywhere to the results of the run in progress.
-  const openActiveRun = async () => {
-    if (!activeRun) return
-    if (activeRun.projectId !== currentProjectId && !await switchProject(activeRun.projectId)) return
+  // Jump from anywhere to the results of a run in progress.
+  const openRun = async (active: ActiveRun) => {
+    if (!await switchProject(active.projectId)) return
     appView.openWorkspace()
     setShowProjectSettings(false)
     setEditorTabs((state) => ({ ...state, activeKey: null }))
-    revealResults(scenario.activeRun ? 'scenario' : 'monitor')
+    revealResults(active.kind === 'scenario' ? 'scenario' : 'monitor')
   }
 
   const switchEnv = async (envId: string) => {
@@ -446,7 +445,7 @@ function App() {
       confirmLabel: 'Start folder run',
       tone: 'action',
     })) return
-    if (!activeRun) revealResults('monitor')
+    if (!currentRun) revealResults('monitor')
     run.startAll(
       tests.map((ep) => ({
         testId: ep.id,
@@ -477,7 +476,7 @@ function App() {
     const preferences = loadTestModePreferences()
     const configured = preferences.selectedMode === 'scenario'
     const params = (configured ? preferences.paramsByMode.scenario : MODE_DEFAULTS.scenario) as ScenarioParams
-    if (!activeRun) revealResults('scenario')
+    if (!currentRun) revealResults('scenario')
     await scenario.start(tests.map(toScenarioEndpoint), params, configured ? undefined : { continue_on_error: false })
   }
 
@@ -503,7 +502,7 @@ function App() {
       detail: 'This action cannot be undone.',
     })) return
     try {
-      if (activeRun?.projectId === currentProjectId) await stopActiveRun()
+      await stopCurrentRun()
       await api.deleteProject(currentProjectId)
       toast.success('Project deleted')
       setShowProjectSettings(false)
@@ -770,14 +769,14 @@ function App() {
     // Scenario mode on the primary action targets only the selected endpoint.
     // The adjacent "Run project journey" action explicitly chains the project.
     if (payload?.__scenario) {
-      if (!activeRun) revealResults('scenario')
+      if (!currentRun) revealResults('scenario')
       await scenario.start([toScenarioEndpoint(ep)], payload as unknown as ScenarioParams)
       return
     }
 
     const cfg = settingsToConfig(settings)
     await persistOverride(ep, cfg)
-    if (!activeRun) revealResults('monitor')
+    if (!currentRun) revealResults('monitor')
     run.start(ep.id, ep.name, cfg, payload)
   }
 
@@ -786,7 +785,7 @@ function App() {
     if (!ep) return
     selectEndpoint(id)
     const cfg = ep.run_config ? ep.run_config : settingsToConfig(globalSettings)
-    if (!activeRun) revealResults('monitor')
+    if (!currentRun) revealResults('monitor')
     run.start(ep.id, ep.name, cfg)
   }
 
@@ -946,11 +945,11 @@ function App() {
       detail: 'Saved endpoint overrides take priority. Other endpoints use the global settings.',
     })) return
     if (mode === 'scenario') {
-      if (!activeRun) revealResults('scenario')
+      if (!currentRun) revealResults('scenario')
       void scenario.start(tests.map(toScenarioEndpoint), modeParams as ScenarioParams)
       return
     }
-    if (!activeRun) revealResults('monitor')
+    if (!currentRun) revealResults('monitor')
     run.startAll(
       tests.map((ep) => ({
         testId: ep.id,
@@ -995,7 +994,7 @@ function App() {
   // reload. Skipped while editing or running so it never clobbers live state.
   useEffect(() => {
     const onFocus = () => {
-      if (document.visibilityState === 'visible' && !showEditor && !activeRun) {
+      if (document.visibilityState === 'visible' && !showEditor && !currentRun) {
         void fetchAll().catch(() => {})
       }
     }
@@ -1005,7 +1004,7 @@ function App() {
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onFocus)
     }
-  }, [showEditor, Boolean(activeRun)])
+  }, [showEditor, Boolean(currentRun)])
 
   const paletteCommands: Command[] = [
     { id: 'new-endpoint', label: 'New endpoint', hint: '⌘N', icon: FilePlus, keywords: 'create request add', run: () => openNewEditor() },
@@ -1013,7 +1012,7 @@ function App() {
     { id: 'new-project', label: 'New project', icon: FilePlus, keywords: 'workspace', run: () => setShowProjectDialog(true) },
     ...(selectedTestId ? [{ id: 'run-selected', label: `Run “${selectedName || 'selected'}”`, icon: Play, keywords: 'test load', run: () => runSelected() } as Command] : []),
     { id: 'run-all', label: 'Run all endpoints', icon: ListVideo, keywords: 'test load', run: () => runAll() },
-    ...(activeRun ? [{ id: 'stop', label: `Stop run in ${activeRun.projectName}`, icon: Square, keywords: 'cancel halt', run: () => void stopActiveRun() } as Command] : []),
+    ...activeRuns.map((active): Command => ({ id: `stop-${active.projectId}`, label: `Stop run in ${active.projectName}`, icon: Square, keywords: 'cancel halt', run: () => void stopRun(active) })),
     { id: 'history', label: 'Open Run History', icon: HistoryIcon, keywords: 'runs past results', run: () => appView.openHistory() },
     { id: 'mcp', label: 'Open MCP Server', icon: PlugIcon, keywords: 'ai agent claude cursor', run: () => appView.openMcp() },
     { id: 'beacon-agent', label: 'Open Beacon AI Agent', hint: '⌘J', icon: BrainCircuit, keywords: 'ai agent brain assistant copilot debug chat', run: () => setShowAgent(true) },
@@ -1086,7 +1085,7 @@ function App() {
     </>
   )
 
-  const runBar = <RunBar run={activeRun} onOpen={() => void openActiveRun()} onStop={() => void stopActiveRun()} />
+  const runBar = <RunBar runs={activeRuns} onOpen={(active) => void openRun(active)} onStop={(active) => void stopRun(active)} />
 
   if (showIntro) {
     return <Onboarding onGetStarted={finishIntro} />
@@ -1183,7 +1182,7 @@ function App() {
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => { localStorage.setItem('sidebar_collapsed', String(!c)); return !c })}
         onSwitchProject={(id) => void switchProject(id)}
-        runningProjectId={activeRun?.projectId ?? null}
+        runningProjectIds={activeRuns.map((active) => active.projectId)}
         unseenOutcomes={unseenOutcomes}
         onReorderProjects={(projectIds) => void reorderProjects(projectIds)}
         onNewProject={() => setShowProjectDialog(true)}
@@ -1267,7 +1266,7 @@ function App() {
                 onToggleOverride={onToggleOverride}
                 onRun={runSelected}
                 onRunAll={runAll}
-                onStop={stopActiveRun}
+                onStop={() => void stopCurrentRun()}
                 selectedTestId={selectedTestId}
                 selectedTargetType={selectedTargetType}
                 scenarioBusy={scenarioBusy}
@@ -1283,7 +1282,7 @@ function App() {
                 selectedId={selectedTestId}
                 runningTestId={run.runningTestId}
                 runStatus={run.status}
-                runDisabled={Boolean(activeRun)}
+                runDisabled={Boolean(currentRun)}
                 onSelect={selectEndpoint}
                 onNew={openNewEditor}
                 onNewFolder={createFolder}

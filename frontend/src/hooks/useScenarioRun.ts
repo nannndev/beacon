@@ -24,8 +24,10 @@ const POLL_MS = 500
 
 interface ActiveScenario {
   owner: RunOwner
+  startedAt: number
   runId: string | null
   stopRequested: boolean
+  stopping: boolean
 }
 
 export function scenarioOptions(params: ScenarioParams): ScenarioOptions {
@@ -41,11 +43,12 @@ export function scenarioOptions(params: ScenarioParams): ScenarioOptions {
   }
 }
 
-/** Runs scenarios, with results kept per project and the run slot shared with useRun. */
+/** Runs scenarios, with results kept per project and each project's run slot shared with useRun. */
 export function useScenarioRun(owner: RunOwner, lock: RunLock, onFinished?: (projectId: string, outcome: RunOutcome) => void) {
   const [sessions, setSessions] = useState<Record<string, ScenarioSession>>({})
-  const [active, setActive] = useState<{ projectId: string; projectName: string; stopping: boolean } | null>(null)
-  const activeRef = useRef<ActiveScenario | null>(null)
+  const runsRef = useRef(new Map<string, ActiveScenario>())
+  const [runs, setRuns] = useState<ActiveScenario[]>([])
+  const publishRuns = useCallback(() => setRuns([...runsRef.current.values()]), [])
   const ownerRef = useRef(owner)
   ownerRef.current = owner
   const onFinishedRef = useRef(onFinished)
@@ -56,16 +59,17 @@ export function useScenarioRun(owner: RunOwner, lock: RunLock, onFinished?: (pro
   }, [])
 
   const start = useCallback(async (endpoints: ScenarioEndpoint[], params: ScenarioParams, options: ScenarioOptions = scenarioOptions(params)) => {
-    if (lock.current) {
-      toast.error(describeBlockingRun(lock.current))
+    const run: ActiveScenario = { owner: { ...ownerRef.current }, startedAt: Date.now(), runId: null, stopRequested: false, stopping: false }
+    const { projectId, environmentId, dataset } = run.owner
+    const blocking = lock.get(projectId)
+    if (blocking !== undefined) {
+      toast.error(describeBlockingRun(blocking))
       return
     }
-    const run: ActiveScenario = { owner: { ...ownerRef.current }, runId: null, stopRequested: false }
-    const { projectId, projectName, environmentId, dataset } = run.owner
-    lock.current = { projectId, projectName, name: endpoints.length === 1 ? endpoints[0].name : 'Scenario' }
-    activeRef.current = run
-    setActive({ projectId, projectName, stopping: false })
-    patch(projectId, { busy: true, plan: { params, startedAt: Date.now() }, endpoints, live: null, result: null })
+    lock.set(projectId, endpoints.length === 1 ? endpoints[0].name : 'Scenario')
+    runsRef.current.set(projectId, run)
+    publishRuns()
+    patch(projectId, { busy: true, plan: { params, startedAt: run.startedAt }, endpoints, live: null, result: null })
 
     let outcome: RunOutcome = 'failed'
     try {
@@ -98,45 +102,51 @@ export function useScenarioRun(owner: RunOwner, lock: RunLock, onFinished?: (pro
     } catch (error: any) {
       toast.error(error?.message || 'Scenario failed')
     } finally {
-      lock.current = null
-      activeRef.current = null
-      setActive(null)
+      lock.delete(projectId)
+      runsRef.current.delete(projectId)
+      publishRuns()
       patch(projectId, { busy: false })
       onFinishedRef.current?.(projectId, outcome)
     }
-  }, [lock, patch])
+  }, [lock, patch, publishRuns])
 
-  const stop = useCallback(async () => {
-    const run = activeRef.current
+  /** Stops the scenario of one project. Runs in other projects continue. */
+  const stop = useCallback(async (projectId: string) => {
+    const run = runsRef.current.get(projectId)
     if (!run) return
     run.stopRequested = true
     try {
       if (run.runId) await api.stopRun(run.runId)
-      setActive((current) => current && { ...current, stopping: true })
-      toast.info('Stopping scenario…')
+      run.stopping = true
+      publishRuns()
+      toast.info(`Stopping scenario in ${run.owner.projectName}…`)
     } catch (error: any) {
       toast.error(error?.message || 'Failed to stop scenario')
     }
-  }, [])
+  }, [publishRuns])
 
   /** Clears the results of the project on screen. A run in progress is never cleared. */
   const clear = useCallback(() => {
     const projectId = ownerRef.current.projectId
-    if (activeRef.current?.owner.projectId !== projectId) patch(projectId, EMPTY)
+    if (!runsRef.current.has(projectId)) patch(projectId, EMPTY)
   }, [patch])
 
   const session = sessions[owner.projectId] ?? EMPTY
-  const running = active ? sessions[active.projectId] : undefined
-  const progress = running?.live?.progress
-  const activeRun: ActiveRun | null = active && running
-    ? {
-        ...active,
-        name: running.endpoints.length === 1 ? running.endpoints[0].name : `Scenario · ${running.endpoints.length} steps`,
-        done: progress?.completed_flows ?? 0,
-        total: progress?.total_flows ?? (running.plan ? running.plan.params.virtual_users * running.plan.params.iterations : 0),
-        errors: progress?.failed_flows ?? 0,
-      }
-    : null
+  const activeRuns = runs.map((run): ActiveRun => {
+    const { endpoints, live, plan } = sessions[run.owner.projectId] ?? EMPTY
+    const progress = live?.progress
+    return {
+      kind: 'scenario',
+      startedAt: run.startedAt,
+      projectId: run.owner.projectId,
+      projectName: run.owner.projectName,
+      name: endpoints.length === 1 ? endpoints[0].name : `Scenario · ${endpoints.length} steps`,
+      done: progress?.completed_flows ?? 0,
+      total: progress?.total_flows ?? (plan ? plan.params.virtual_users * plan.params.iterations : 0),
+      errors: progress?.failed_flows ?? 0,
+      stopping: run.stopping,
+    }
+  })
 
-  return { ...session, activeRun, start, stop, clear }
+  return { ...session, activeRuns, start, stop, clear }
 }

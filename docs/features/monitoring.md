@@ -17,8 +17,18 @@ edge of the panel to resize it, or collapse it with the arrow on the right.
 
 Results belong to the project they were started in. You can switch projects or
 open another page during a run: the bar at the top of the window shows what is
-running, with **Open** to return to it and **Stop** to end it. Beacon runs one
-load test or scenario at a time.
+running, with **Open** to return to it and **Stop** to end it.
+
+## Running Several Projects at Once
+
+Each project can have one load test or scenario in progress, and projects can run
+at the same time. With more than one run active, choose **Show runs** in the top
+bar to open or stop each of them, or **Stop all**.
+
+Each project keeps its own cookies, so two projects can test the same host with
+different sessions. All runs share the CPU and network of your machine: heavy
+parallel load can raise the latency Beacon measures. For numbers you want to
+compare, run one project at a time.
 
 You can filter by status and view individual response bodies.
 
