@@ -29,6 +29,9 @@ export interface RunStats {
   capacity_safe_rps?: number | null
   capacity_breaking_rps?: number | null
   capacity_breach_reason?: string | null
+  ws_messages_sent?: number
+  ws_messages_received?: number
+  ws_disconnects?: number
 }
 
 export type RunStatus = 'idle' | 'running' | 'finished' | 'stopped'
@@ -272,6 +275,12 @@ export default function LiveMonitor({ logs, responses, chartPoints, stats, statu
             status={stats.errors > 0 ? 'critical' : stats.rate_limited > 0 ? 'warning' : undefined}
           />
         </div>
+
+        {!!(stats.ws_messages_sent || stats.ws_disconnects) && (
+          <p className="mb-3 text-[11px] tabular-nums text-muted-foreground">
+            WebSocket messages: {(stats.ws_messages_sent ?? 0).toLocaleString()} sent, {(stats.ws_messages_received ?? 0).toLocaleString()} replies, {(stats.ws_disconnects ?? 0).toLocaleString()} lost connections
+          </p>
+        )}
 
         {showSummary && (
           <div className="space-y-2 mb-3">

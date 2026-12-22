@@ -221,7 +221,7 @@ fn beacon_node(node: &Value, warnings: &mut Vec<String>) -> R<Value> {
     if node["run_config"].is_object() {
         req["run_config"] = node["run_config"].clone();
     }
-    if matches!(s(node, "target_type"), Some("api" | "web")) {
+    if matches!(s(node, "target_type"), Some("api" | "web" | "websocket")) {
         req["target_type"] = node["target_type"].clone();
     }
     // Rust-only fields Beacon itself exports; keep them on round-trip.

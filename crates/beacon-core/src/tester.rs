@@ -5,7 +5,8 @@ use crate::extractors::ResponseExtractor;
 use crate::metrics::{MetricsSnapshot, RunMetrics};
 use crate::models::{EndpointTest, TestConfig};
 use crate::templating::TemplateResolver;
-use crate::transport::{resolve_target, HttpTransport};
+use crate::transport::{resolve_target, HttpExecutionResult, HttpTransport};
+use crate::ws::{ws_url, WsConnection, WsError, WsExchange};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -41,6 +42,14 @@ pub fn fuzz_value(kind: &str, seq: usize) -> Value {
     }
 }
 
+/// Cookies are shared between `http(s)://` and `ws(s)://` on the same host.
+fn cookie_url(url: &str) -> String {
+    match url.strip_prefix("wss://") {
+        Some(rest) => format!("https://{rest}"),
+        None => url.to_string(),
+    }
+}
+
 fn note(slot: &mut Option<String>, msg: String) {
     *slot = Some(match slot.take() {
         Some(prev) => format!("{prev}\n{msg}"),
@@ -70,6 +79,19 @@ pub struct SingleExecutionOutput {
     pub extracted: Vec<String>,
     pub rate_limited: bool,
     pub error: Option<String>,
+    /// Set for WebSocket endpoints. A reply counts as status 200.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ws: Option<WsExchange>,
+}
+
+/// A request after OAuth, templating and the pre-request script. For WebSocket
+/// endpoints the payload is the message.
+struct Prepared {
+    url: String,
+    headers: HashMap<String, String>,
+    payload: Value,
+    script_vars: Vec<String>,
+    script_error: Option<String>,
 }
 
 pub struct APITester {
@@ -173,7 +195,11 @@ impl APITester {
         }
     }
 
-    pub async fn execute_single(&self) -> Result<SingleExecutionOutput, String> {
+    fn is_websocket(&self) -> bool {
+        self.test.target_type == "websocket"
+    }
+
+    async fn prepare(&self) -> Prepared {
         let (oauth_vars, mut script_error) = self.prepare_oauth().await;
         let raw_url = self.templates.resolve_str(&self.test.url, None);
         let target_url = resolve_target(&self.config.base_url, &raw_url);
@@ -188,12 +214,16 @@ impl APITester {
         }
         self.apply_auth_headers(&mut resolved_headers);
         if !resolved_headers.keys().any(|k| k.eq_ignore_ascii_case("cookie")) {
-            if let Some(cookie) = crate::cookies::header_for(&self.config.cookie_scope, &target_url) {
+            if let Some(cookie) = crate::cookies::header_for(&self.config.cookie_scope, &cookie_url(&target_url)) {
                 resolved_headers.insert("Cookie".into(), cookie);
             }
         }
 
-        let mut resolved_payload = self.templates.resolve(&self.test.payload, None);
+        let mut resolved_payload = if self.is_websocket() {
+            Value::String(self.templates.resolve_str(&self.test.ws_message, None))
+        } else {
+            self.templates.resolve(&self.test.payload, None)
+        };
         let mut target_url = target_url;
 
         // Pre-request script: after templating, before dispatch. A failing script
@@ -222,12 +252,78 @@ impl APITester {
             }
         }
 
+        Prepared { url: target_url, headers: resolved_headers, payload: resolved_payload, script_vars, script_error }
+    }
+
+    /// Runs the request once. WebSocket endpoints open a connection, send their
+    /// message, wait for one reply and close.
+    pub async fn execute_single(&self) -> Result<SingleExecutionOutput, String> {
+        if self.is_websocket() {
+            return self.execute_ws().await.map_err(|e| e.message);
+        }
+        let prepared = self.prepare().await;
         let options = self.resolved_request_options();
         let res = self
             .transport
-            .execute(&self.test, &target_url, &resolved_headers, &resolved_payload, options.as_ref())
+            .execute(&self.test, &prepared.url, &prepared.headers, &prepared.payload, options.as_ref())
             .await;
+        self.finish(prepared, res, None).await
+    }
 
+    /// Like `execute_single` for a WebSocket endpoint, but says in which phase it failed.
+    pub async fn execute_ws(&self) -> Result<SingleExecutionOutput, WsError> {
+        let prepared = self.prepare().await;
+        let started = Instant::now();
+        let result = async {
+            let mut connection = self.ws_connect(&prepared).await?;
+            let output = self.ws_exchange(&mut connection, &prepared, Some(started)).await?;
+            connection.close().await;
+            Ok(output)
+        }
+        .await;
+        match result {
+            Ok((res, exchange)) => self.finish(prepared, Ok(res), Some(exchange)).await.map_err(|message| WsError { phase: "receive", message }),
+            Err(WsError { phase, message }) => {
+                let message = self.finish(prepared, Err(message), None).await.err().unwrap_or_default();
+                Err(WsError { phase, message })
+            }
+        }
+    }
+
+    async fn ws_connect(&self, prepared: &Prepared) -> Result<WsConnection, WsError> {
+        let options = self.resolved_request_options();
+        let connection = WsConnection::connect(&ws_url(&prepared.url), &prepared.headers, options.as_ref()).await?;
+        crate::cookies::remember(&self.config.cookie_scope, &cookie_url(&prepared.url), &connection.set_cookies);
+        Ok(connection)
+    }
+
+    /// Sends the prepared message. Time runs from `since`, or from the send itself.
+    async fn ws_exchange(&self, connection: &mut WsConnection, prepared: &Prepared, since: Option<Instant>) -> Result<(HttpExecutionResult, WsExchange), WsError> {
+        let message = match &prepared.payload {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        let started = since.unwrap_or_else(Instant::now);
+        self.metrics.record_ws_message_sent();
+        let (body, exchange) = match connection.exchange(&message, &self.test.ws_message_type).await {
+            Ok(reply) => reply,
+            Err(e) => {
+                if matches!(e.phase, "send" | "receive") {
+                    self.metrics.record_ws_disconnect();
+                }
+                return Err(e);
+            }
+        };
+        let time_ms = started.elapsed().as_secs_f64() * 1000.0;
+        self.metrics.record_ws_message_received();
+        let json = if exchange.received_type == "text" { serde_json::from_str(&body).ok() } else { None };
+        let res = HttpExecutionResult { status: 200, time_ms, body, json, headers: connection.headers.clone(), set_cookies: Vec::new() };
+        Ok((res, exchange))
+    }
+
+    /// Records the result and runs everything that follows a response.
+    async fn finish(&self, prepared: Prepared, res: Result<HttpExecutionResult, String>, ws: Option<WsExchange>) -> Result<SingleExecutionOutput, String> {
+        let Prepared { url: target_url, headers: resolved_headers, payload: resolved_payload, mut script_vars, mut script_error } = prepared;
         match res {
             Ok(http_res) => {
                 let is_rate_limited = http_res.status == 429
@@ -300,7 +396,7 @@ impl APITester {
                     status: http_res.status,
                     time_ms: http_res.time_ms,
                     target_url,
-                    method: self.test.method.clone(),
+                    method: if ws.is_some() { "WS".into() } else { self.test.method.clone() },
                     headers: http_res.headers,
                     body: http_res.body,
                     json: http_res.json,
@@ -308,6 +404,7 @@ impl APITester {
                     extracted,
                     rate_limited: is_rate_limited,
                     error: script_error,
+                    ws,
                 })
             }
             Err(err) => {
@@ -343,6 +440,11 @@ impl APITester {
             "capacity" => self.run_capacity(params, on_step, on_log).await,
             "fuzz" => self.run_fuzz(params, on_step, on_log).await,
             "benchmark" => self.run_benchmark(params, on_step, on_log).await,
+            "websocket" if self.is_websocket() => self.run_websocket(on_step, on_log).await,
+            "websocket" => {
+                on_log("[websocket] This is not a WebSocket endpoint; sending HTTP requests in Load mode".into());
+                self.run_batches(self.concurrency, self.max_requests, self.delay_ms, None, on_step).await
+            }
             other => {
                 if other != "load" {
                     on_log(format!("[run_mode] Unknown mode '{}', falling back to 'load'", other));
@@ -620,6 +722,64 @@ impl APITester {
             "[benchmark] Results: p50={}ms p75={}ms p90={}ms p95={}ms p99={}ms p999={}ms",
             l.p50, l.p75, l.p90, l.p95, l.p99, l.p999
         ));
+    }
+
+    /// Each worker keeps one connection open and sends its share of the messages,
+    /// waiting for a reply to each. A lost connection is reopened for the next message.
+    async fn run_websocket<F, L>(&self, on_step: &mut F, on_log: &mut L)
+    where
+        F: FnMut(&MetricsSnapshot, Option<&SingleExecutionOutput>),
+        L: FnMut(String),
+    {
+        let workers = (self.concurrency as u64).min(self.max_requests).max(1);
+        on_log(format!("[websocket] {} connections, {} messages", workers, self.max_requests));
+        let (tx, mut rx) = mpsc::unbounded_channel::<Result<SingleExecutionOutput, String>>();
+        for worker in 0..workers {
+            let messages = self.max_requests / workers + u64::from(worker < self.max_requests % workers);
+            let this = self.clone_ref();
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let mut connection = None;
+                for sent in 0..messages {
+                    if sent > 0 && this.delay_ms > 0 {
+                        sleep(Duration::from_millis(this.delay_ms)).await;
+                    }
+                    if this.is_stopped() {
+                        break;
+                    }
+                    let _ = tx.send(this.ws_message(&mut connection).await);
+                }
+                if let Some(connection) = connection {
+                    connection.close().await;
+                }
+            });
+        }
+        drop(tx);
+        while let Some(res) = rx.recv().await {
+            on_step(&self.metrics.snapshot(), res.as_ref().ok());
+            if let Err(err) = res {
+                on_log(format!("[websocket] {err}"));
+            }
+        }
+    }
+
+    /// One message on a worker's connection, opening it first when there is none.
+    async fn ws_message(&self, connection: &mut Option<WsConnection>) -> Result<SingleExecutionOutput, String> {
+        let prepared = self.prepare().await;
+        let mut current = match connection.take() {
+            Some(open) => open,
+            None => match self.ws_connect(&prepared).await {
+                Ok(open) => open,
+                Err(e) => return self.finish(prepared, Err(e.message), None).await,
+            },
+        };
+        match self.ws_exchange(&mut current, &prepared, None).await {
+            Ok((res, exchange)) => {
+                *connection = Some(current);
+                self.finish(prepared, Ok(res), Some(exchange)).await
+            }
+            Err(e) => self.finish(prepared, Err(e.message), None).await,
+        }
     }
 
     fn clone_ref(&self) -> Self {

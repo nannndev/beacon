@@ -81,7 +81,7 @@ export function WebSocketInspector({ response, loading }: Props) {
                   <span className="font-mono text-[10px] font-semibold">{response.ws_received_type || 'unknown'}</span>
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[9px] text-muted-foreground">
-                  <span><Clock className="inline h-3 w-3 mr-0.5" /> {response.time_ms}ms</span>
+                  <span><Clock className="inline h-3 w-3 mr-0.5" /> {Math.round(response.time_ms ?? 0)}ms</span>
                   {response.recv_ms !== undefined ? <span>recv {response.recv_ms}ms</span> : null}
                   {response.ws_raw_bytes !== undefined ? <span>{response.ws_raw_bytes} bytes</span> : null}
                 </div>

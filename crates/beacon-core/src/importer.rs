@@ -210,7 +210,7 @@ fn normalize_beacon_node(node: &Map<String, Value>, warnings: &mut Vec<String>) 
             .unwrap_or_default();
         return Ok(json!({ "name": name, "type": "folder", "items": children }));
     }
-    request(
+    let mut req = request(
         node.get("name").and_then(|v| v.as_str()),
         node.get("url"),
         node.get("method").and_then(|v| v.as_str()),
@@ -221,7 +221,13 @@ fn normalize_beacon_node(node: &Map<String, Value>, warnings: &mut Vec<String>) 
         node.get("assertions"),
         node.get("run_config"),
         node.get("target_type").and_then(|v| v.as_str()),
-    )
+    )?;
+    for key in ["ws_message", "ws_message_type"] {
+        if let Some(value) = node.get(key).filter(|v| v.is_string()) {
+            req[key] = value.clone();
+        }
+    }
+    Ok(req)
 }
 
 fn legacy_project(data: &Map<String, Value>, warnings: &mut Vec<String>) -> Result<(String, Vec<Value>, Vec<Value>), String> {
@@ -973,6 +979,7 @@ fn request(
         .unwrap_or_else(|| format!("{method} {url_str}"));
     let target_type = match target_type {
         Some("web") => "web",
+        Some("websocket") => "websocket",
         _ => "api",
     };
     Ok(json!({
@@ -1106,6 +1113,17 @@ fn prepare_node(node: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_websocket_endpoints() {
+        let src = json!({ "format": "beacon.project", "project": { "name": "Live", "items": [{
+            "type": "request", "name": "Feed", "url": "wss://api.example/feed", "method": "GET",
+            "target_type": "websocket", "ws_message": "AAE=", "ws_message_type": "binary"
+        }] } });
+        let project = normalize(&src).unwrap();
+        let item = &project.items[0];
+        assert_eq!((&item["target_type"], &item["ws_message"], &item["ws_message_type"]), (&json!("websocket"), &json!("AAE="), &json!("binary")));
+    }
 
     #[test]
     fn imports_beacon_export() {
