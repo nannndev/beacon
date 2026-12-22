@@ -1,5 +1,5 @@
 cask "beacon" do
-  version "0.13.0"
+  version "0.14.0"
   sha256 "c88d9ce32619fe04a9206b21cd4bc5aab9cae02a425e3e72a2c4784c2ff5c887"
 
   url "https://github.com/nannndev/beacon/releases/download/v#{version}/Beacon_#{version}_aarch64.dmg"
