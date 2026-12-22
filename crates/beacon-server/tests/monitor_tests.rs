@@ -7,7 +7,6 @@ use serde_json::json;
 async fn check_project_reports_pass_and_fail() {
     let dir = std::env::temp_dir().join(format!("beacon-monitor-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::env::set_var("BEACON_DATA_DIR", &dir);
 
     let upstream = Router::new()
         .route("/ok", get(|| async { axum::Json(json!({ "ok": true })) }))
@@ -16,7 +15,7 @@ async fn check_project_reports_pass_and_fail() {
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
 
-    let state = AppState::new();
+    let state = AppState::open(&dir);
     let pid = {
         let mut store = state.store.write();
         let p = store.projects.first_mut().unwrap();

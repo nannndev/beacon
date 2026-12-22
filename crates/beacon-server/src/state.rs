@@ -82,8 +82,16 @@ pub struct AppState {
 
 impl AppState {
     pub fn new() -> Self {
+        Self::with_store(Store::new())
+    }
+
+    /// Keeps all data in `data_dir`, regardless of `BEACON_DATA_DIR`.
+    pub fn open(data_dir: impl AsRef<Path>) -> Self {
+        Self::with_store(Store::open(data_dir))
+    }
+
+    fn with_store(store: Store) -> Self {
         let (tx, _) = broadcast::channel(500);
-        let store = Store::new();
         let data_dir = store.file_path.parent().unwrap_or(Path::new("config"));
         let gw_store = GatewayStore::new(data_dir).unwrap_or_else(|_| GatewayStore::new("config").unwrap());
         let gateway = GatewayEngine::new(gw_store);

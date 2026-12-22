@@ -3,20 +3,13 @@ use beacon_agent::execute_tool;
 use beacon_server::store::{ServerWorkspace, Store};
 use parking_lot::RwLock;
 use serde_json::json;
-use std::sync::{Arc, Mutex};
-
-// `BEACON_DATA_DIR` is process-global; tests in this file run on separate threads
-// within the same test binary, so two tests setting it concurrently can make one
-// read the other's directory. Hold this for the env-var-dependent span of each test.
-static ENV_GUARD: Mutex<()> = Mutex::new(());
+use std::sync::Arc;
 
 #[tokio::test]
 async fn folders_survive_endpoint_edits_and_reload() {
-    let _guard = ENV_GUARD.lock().unwrap();
     let dir = std::env::temp_dir().join(format!("beacon-agent-coll-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::env::set_var("BEACON_DATA_DIR", &dir);
-    let ws = ServerWorkspace(Arc::new(RwLock::new(Store::new())));
+    let ws = ServerWorkspace(Arc::new(RwLock::new(Store::open(&dir))));
 
     execute_tool("beacon_create_endpoint", &json!({ "name": "Add Discount", "url": "/d", "method": "POST", "folder": "Discount" }), &ws).await;
     execute_tool("beacon_create_endpoint", &json!({ "name": "Get Product", "url": "/p" }), &ws).await;
@@ -30,7 +23,7 @@ async fn folders_survive_endpoint_edits_and_reload() {
     // Editing an endpoint rewrites tests; the folder structure must stay.
     execute_tool("beacon_update_endpoint", &json!({ "id": "Get Product", "url": "/products" }), &ws).await;
 
-    let reloaded = ServerWorkspace(Arc::new(RwLock::new(Store::new())));
+    let reloaded = ServerWorkspace(Arc::new(RwLock::new(Store::open(&dir))));
     let tree = execute_tool("beacon_get_collection", &json!({}), &reloaded).await["tree"].clone();
     std::fs::remove_dir_all(&dir).ok();
     let product = tree.as_array().unwrap().iter().find(|n| n["name"] == "Product").expect("Product folder");
@@ -41,11 +34,9 @@ async fn folders_survive_endpoint_edits_and_reload() {
 
 #[tokio::test]
 async fn duplicate_endpoint_and_import_collection_persist_through_the_real_store() {
-    let _guard = ENV_GUARD.lock().unwrap();
     let dir = std::env::temp_dir().join(format!("beacon-agent-dup-import-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::env::set_var("BEACON_DATA_DIR", &dir);
-    let ws = ServerWorkspace(Arc::new(RwLock::new(Store::new())));
+    let ws = ServerWorkspace(Arc::new(RwLock::new(Store::open(&dir))));
 
     let created = execute_tool("beacon_create_endpoint", &json!({ "name": "Get Product", "url": "/p" }), &ws).await;
     let id = created["endpoint"]["id"].as_str().unwrap().to_string();
@@ -64,7 +55,7 @@ async fn duplicate_endpoint_and_import_collection_persist_through_the_real_store
     assert_eq!(imported["imported"], 1);
 
     // Reload from disk: duplication and import must have persisted, not just lived in memory.
-    let reloaded = ServerWorkspace(Arc::new(RwLock::new(Store::new())));
+    let reloaded = ServerWorkspace(Arc::new(RwLock::new(Store::open(&dir))));
     let tree = execute_tool("beacon_get_collection", &json!({}), &reloaded).await["tree"].clone();
     std::fs::remove_dir_all(&dir).ok();
     let names = flat_names(&tree);
@@ -85,7 +76,6 @@ fn flat_names(tree: &serde_json::Value) -> Vec<String> {
 
 #[tokio::test]
 async fn analyzes_local_code_and_imports_it_as_a_project() {
-    let _guard = ENV_GUARD.lock().unwrap();
     let root = std::env::temp_dir().join(format!("beacon-agent-code-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let src = root.join("shop-api");
@@ -96,8 +86,7 @@ async fn analyzes_local_code_and_imports_it_as_a_project() {
         "const app = require('express')();\napp.get('/users', h);\napp.post('/users', h);\napp.get('/orders/:id', h);\napp.listen(3000);\n",
     )
     .unwrap();
-    std::env::set_var("BEACON_DATA_DIR", root.join("data"));
-    let ws = ServerWorkspace(Arc::new(RwLock::new(Store::new())));
+    let ws = ServerWorkspace(Arc::new(RwLock::new(Store::open(root.join("data")))));
     let source = src.to_string_lossy().to_string();
 
     let analysis = execute_tool("beacon_analyze_code", &json!({ "source": source }), &ws).await;

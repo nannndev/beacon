@@ -49,13 +49,11 @@ impl Api {
     }
 }
 
-// One test so BEACON_DATA_DIR is set exactly once for this process.
 #[tokio::test(flavor = "multi_thread")]
 async fn projects_run_in_parallel_without_mixing() {
     let dir = std::env::temp_dir().join(format!("beacon-parallel-{}", std::process::id()));
-    std::env::set_var("BEACON_DATA_DIR", &dir);
     let target = upstream().await;
-    let api = Api(reqwest::Client::builder().no_proxy().build().unwrap(), serve(app_router(AppState::new())).await);
+    let api = Api(reqwest::Client::builder().no_proxy().build().unwrap(), serve(app_router(AppState::open(&dir))).await);
 
     let mut projects = Vec::new();
     for name in ["a", "b"] {
