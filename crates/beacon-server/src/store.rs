@@ -59,13 +59,13 @@ pub struct Store {
 
 impl Store {
     pub fn new() -> Self {
-        let path = if let Ok(dir) = std::env::var("BEACON_DATA_DIR") {
-            PathBuf::from(dir).join("tests.json")
-        } else {
-            PathBuf::from("config").join("tests.json")
-        };
+        Self::open(std::env::var_os("BEACON_DATA_DIR").map_or_else(|| PathBuf::from("config"), PathBuf::from))
+    }
+
+    /// Uses `data_dir` instead of `BEACON_DATA_DIR`, which every thread of the process shares.
+    pub fn open(data_dir: impl AsRef<std::path::Path>) -> Self {
         let mut store = Self {
-            file_path: path,
+            file_path: data_dir.as_ref().join("tests.json"),
             projects: Vec::new(),
             current_project_id: None,
             global_variables: HashMap::new(),

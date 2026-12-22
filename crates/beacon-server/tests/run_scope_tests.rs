@@ -59,13 +59,11 @@ async fn env_var(app: &Router, project_id: &str, env: usize) -> Value {
     p["environments"][env]["variables"]["tok"].clone()
 }
 
-// One test so BEACON_DATA_DIR is set exactly once for this process.
 #[tokio::test]
 async fn runs_stay_with_their_project() {
     let dir = std::env::temp_dir().join(format!("beacon-run-scope-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::env::set_var("BEACON_DATA_DIR", &dir);
-    let app = app_router(AppState::new());
+    let app = app_router(AppState::open(&dir));
     let base = upstream().await;
     let (a, a_test) = project(&app, "a", &format!("{base}/a")).await;
     let (b, _) = project(&app, "b", &format!("{base}/b")).await;

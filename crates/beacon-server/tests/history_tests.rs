@@ -36,7 +36,6 @@ async fn upstream() -> String {
     format!("http://{addr}")
 }
 
-// One test so BEACON_DATA_DIR is set exactly once for this process.
 #[tokio::test]
 async fn history_and_scenario_end_to_end() {
     let dir = std::env::temp_dir().join(format!("beacon-history-test-{}", uuid::Uuid::new_v4()));
@@ -45,8 +44,7 @@ async fn history_and_scenario_end_to_end() {
     if legacy {
         std::fs::copy(LEGACY_DB, dir.join("history.db")).unwrap();
     }
-    std::env::set_var("BEACON_DATA_DIR", &dir);
-    let app = app_router(AppState::new());
+    let app = app_router(AppState::open(&dir));
 
     // --- health + legacy read -------------------------------------------------
     let (st, health, _) = call(&app, "GET", "/history/health", None).await;

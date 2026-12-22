@@ -1,5 +1,5 @@
 //! Git + file-sync endpoints against temp folders and a local bare remote.
-//! One test function: BEACON_DATA_DIR and the git identity are process-global.
+//! One test function: the git identity is process-global.
 use axum::body::Body;
 use axum::Router;
 use beacon_server::{app_router, state::AppState};
@@ -49,11 +49,10 @@ async fn git_and_file_sync_round_trip() {
     }
     let tmp = std::env::temp_dir().join(format!("beacon-git-test-{}", uuid::Uuid::new_v4().simple()));
     let tmp = { std::fs::create_dir_all(&tmp).unwrap(); tmp.canonicalize().unwrap() };
-    std::env::set_var("BEACON_DATA_DIR", tmp.join("data"));
     for (k, v) in [("GIT_AUTHOR_NAME", "Beacon Test"), ("GIT_AUTHOR_EMAIL", "test@example.invalid"), ("GIT_COMMITTER_NAME", "Beacon Test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid")] {
         std::env::set_var(k, v);
     }
-    let app = app_router(AppState::new());
+    let app = app_router(AppState::open(tmp.join("data")));
 
     let created = ok(&app, "POST", "/projects", Some(json!({ "name": "Linked", "base_url": "https://example.invalid" }))).await;
     let id = created["id"].as_str().unwrap().to_string();

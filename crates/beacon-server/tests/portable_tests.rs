@@ -10,8 +10,7 @@ use tower::ServiceExt;
 fn app() -> axum::Router {
     let dir = std::env::temp_dir().join(format!("beacon-portable-{}-{}", std::process::id(), uuid::Uuid::new_v4().simple()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::env::set_var("BEACON_DATA_DIR", &dir);
-    app_router(AppState::new())
+    app_router(AppState::open(&dir))
 }
 
 async fn call(app: &axum::Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {

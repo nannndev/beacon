@@ -39,9 +39,7 @@ fn fresh_state(name: &str, project_id: &str) -> AppState {
         .to_string(),
     )
     .unwrap();
-    // AppState reads BEACON_DATA_DIR at construction; this file holds a single test so the env var is not raced.
-    std::env::set_var("BEACON_DATA_DIR", &dir);
-    AppState::new()
+    AppState::open(&dir)
 }
 
 fn project(app: &axum::Router) -> impl std::future::Future<Output = Value> + '_ {

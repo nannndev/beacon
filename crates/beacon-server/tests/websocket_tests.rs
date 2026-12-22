@@ -25,9 +25,9 @@ async fn echo(upgrade: WebSocketUpgrade) -> axum::response::Response {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn send_run_and_scenario_use_the_websocket() {
-    std::env::set_var("BEACON_DATA_DIR", std::env::temp_dir().join(format!("beacon-ws-{}", std::process::id())));
+    let dir = std::env::temp_dir().join(format!("beacon-ws-{}", uuid::Uuid::new_v4()));
     let target = serve(Router::new().route("/echo", get(echo))).await;
-    let base = format!("http://{}", serve(app_router(AppState::new())).await);
+    let base = format!("http://{}", serve(app_router(AppState::open(&dir))).await);
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let post = |path: &str, body: Value| {
         let req = http.post(format!("{base}{path}")).json(&body);
