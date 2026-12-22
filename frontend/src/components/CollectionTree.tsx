@@ -24,6 +24,7 @@ interface Props {
   selectedId: string | null
   runningTestId: string | null
   runStatus: RunStatus
+  runDisabled?: boolean
   expandedFolders: Set<string>
   onToggleFolder: (id: string) => void
   onSelect: (id: string) => void
@@ -50,7 +51,7 @@ interface DropTarget {
 }
 
 export function CollectionTree({
-  items, selectedId, runningTestId, runStatus, expandedFolders, onToggleFolder,
+  items, selectedId, runningTestId, runStatus, runDisabled = false, expandedFolders, onToggleFolder,
   onSelect, onEdit, onQuickEdit, onDuplicate, onDelete, onRunRow, onSendRow, sendingTestId, onRunFolder, onRunScenario, onNewInFolder,
   onRenameFolder, onDuplicateFolder, onDeleteFolder, onReorder,
 }: Props) {
@@ -190,7 +191,8 @@ export function CollectionTree({
                 {onRunFolder && (
                   <button
                     onClick={(e) => { e.stopPropagation(); onRunFolder(node.id) }}
-                    className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 active:scale-95"
+                    className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 active:scale-95 disabled:pointer-events-none disabled:opacity-50"
+                    disabled={runDisabled}
                     title="Run all requests in this folder"
                   >
                     Run
@@ -199,7 +201,8 @@ export function CollectionTree({
                 {onRunScenario && (
                   <button
                     onClick={(e) => { e.stopPropagation(); onRunScenario(node.id) }}
-                    className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-600 hover:bg-cyan-500/20 active:scale-95"
+                    className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-600 hover:bg-cyan-500/20 active:scale-95 disabled:pointer-events-none disabled:opacity-50"
+                    disabled={runDisabled}
                     title="Run requests in order as a scenario (variables chain between steps)"
                   >
                     Chain
@@ -266,7 +269,7 @@ export function CollectionTree({
             <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-cyan-600 dark:text-cyan-400" onClick={(e) => { e.stopPropagation(); onSendRow(req.id) }} title="Send once" disabled={sendingTestId === req.id}>
               <Send className={`h-3.5 w-3.5 ${sendingTestId === req.id ? 'animate-pulse' : ''}`} />
             </Button>
-            <Button variant="ghost" size="sm" className="h-6 w-6 p-0" onClick={(e) => { e.stopPropagation(); onRunRow(req.id) }} title="Run">
+            <Button variant="ghost" size="sm" className="h-6 w-6 p-0" onClick={(e) => { e.stopPropagation(); onRunRow(req.id) }} title={runDisabled ? 'A run is already in progress' : 'Run'} aria-label={`Run ${req.name}`} disabled={runDisabled}>
               <Play className="h-3.5 w-3.5" />
             </Button>
             <Button variant="ghost" size="sm" className="h-6 w-6 p-0" onClick={(e) => { e.stopPropagation(); onQuickEdit(req.id) }} title="Quick edit params & body">

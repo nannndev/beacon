@@ -46,6 +46,8 @@ interface Props {
   selectedId: string | null
   runningTestId: string | null
   runStatus: RunStatus
+  /** A run is active somewhere, so another one cannot start. */
+  runDisabled?: boolean
   onSelect: (id: string) => void
   onNew: () => void
   onNewFolder?: () => void
@@ -58,7 +60,6 @@ interface Props {
   sendingTestId?: string | null
   onRunFolder?: (folderId: string) => void
   onRunScenario?: (folderId: string) => void
-  onRunAll?: () => void
   onPreviewApis?: () => void
   /** Add a new endpoint directly inside the given folder. */
   onNewInFolder?: (folderId: string) => void
@@ -113,6 +114,7 @@ export function EndpointTable({
   selectedId,
   runningTestId,
   runStatus,
+  runDisabled = false,
   onSelect,
   onNew,
   onNewFolder,
@@ -125,7 +127,6 @@ export function EndpointTable({
   sendingTestId,
   onRunFolder,
   onRunScenario,
-  onRunAll,
   onPreviewApis,
   onNewInFolder,
   onRenameFolder,
@@ -466,6 +467,7 @@ export function EndpointTable({
                         selectedId={selectedId}
                         runningTestId={runningTestId}
                         runStatus={runStatus}
+                        runDisabled={runDisabled}
                         expandedFolders={expandedFolders}
                         onToggleFolder={toggleFolder}
                         onSelect={onSelect}
@@ -573,12 +575,7 @@ export function EndpointTable({
                       Tip: drag rows to reorder, drop onto a folder to move inside, or use the + on a folder to add an endpoint there.
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                      {onRunAll && (
-                        <Button size="sm" variant="secondary" className="w-full text-xs" onClick={onRunAll}>
-                          Run All Requests
-                        </Button>
-                      )}
+                    <div className="pt-1">
                       {onPreviewApis && (
                         <Button size="sm" variant="outline" className="w-full text-xs gap-1.5" onClick={onPreviewApis}>
                           <Eye className="h-3.5 w-3.5 text-cyan-500" /> API Docs Preview
@@ -730,7 +727,7 @@ export function EndpointTable({
                               size="sm"
                               className="gap-1 bg-emerald-600 hover:bg-emerald-600/90 text-white"
                               onClick={() => onRunRow(test.id)}
-                              disabled={runStatus === 'running'}
+                              disabled={runDisabled}
                             >
                               {running ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils'
 import { useEffect, useState } from 'react'
 import { Card, CardContent } from './ui/card'
 import { TestDataPicker, type TestData } from './TestDataPicker'
@@ -70,6 +71,9 @@ interface Props {
   selectedTestId?: string | null
   selectedTargetType?: 'api' | 'web'
   scenarioBusy?: boolean
+  /** Set while another project's run occupies the app; explains why Run is off. */
+  blockedReason?: string | null
+  onModeChange?: (mode: TestMode) => void
   testData?: TestData | null
   onTestDataChange?: (value: TestData | null) => void
 }
@@ -78,7 +82,7 @@ interface Props {
 
 export function ExecutionControls({
   settings, onChange, status, selectedName, hasSelection, endpointCount,
-  overrideEnabled, onToggleOverride, onRun, onRunAll, onStop, selectedTestId, selectedTargetType = 'api', scenarioBusy = false,
+  overrideEnabled, onToggleOverride, onRun, onRunAll, onStop, selectedTestId, selectedTargetType = 'api', scenarioBusy = false, blockedReason = null, onModeChange,
   testData = null, onTestDataChange,
 }: Props) {
   const running = status === 'running' || scenarioBusy
@@ -93,6 +97,7 @@ export function ExecutionControls({
 
   const handleModeChange = (m: TestMode) => {
     setPreferences((current) => ({ ...current, selectedMode: m }))
+    onModeChange?.(m)
   }
 
   const handleParamsChange = (p: ModeParams['params']) => {
@@ -131,6 +136,8 @@ export function ExecutionControls({
   // Why the Run button is disabled, surfaced as its tooltip and an inline hint.
   const runDisabledReason = running
     ? 'A run is already in progress'
+    : blockedReason
+    ? blockedReason
     : !hasSelection
     ? mode === 'scenario'
       ? 'Select an API or Web endpoint in the list first'
@@ -156,39 +163,49 @@ export function ExecutionControls({
     <Card>
       <CardContent className="p-3 space-y-2.5">
 
-        {/* Mode selector */}
-        <ModeSelector selected={mode} onChange={handleModeChange} />
+        {/* Settings cannot change mid-run, so they step aside for the results. */}
+        {!running && (
+          <>
+            {/* Mode selector */}
+            <ModeSelector selected={mode} onChange={handleModeChange} />
 
-        {/* Mode parameter form */}
-        <div className="pt-1 border-t border-border/60 space-y-1.5">
-          <div className="flex items-start justify-between gap-3">
-            <p className="flex items-start gap-1.5 text-[10px] leading-tight text-muted-foreground min-w-0">
-              <Info className="h-3 w-3 mt-px shrink-0 opacity-70" aria-hidden="true" />
-              <span>{currentMode.summary}</span>
-            </p>
-            <button
-              type="button"
-              onClick={resetCurrentMode}
-              className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition-colors"
-              title="Restore the recommended defaults for this mode"
-            >
-              <RotateCcw className="h-3 w-3" /> Reset this mode
-            </button>
-          </div>
-          <ModeParamsForm
-            mode={mode}
-            params={syncedParams}
-            onChange={handleParamsChange}
-            endpointCount={endpointCount}
-          />
-        </div>
+            {/* Mode parameter form */}
+            <div className="pt-1 border-t border-border/60 space-y-1.5">
+              <div className="flex items-start justify-between gap-3">
+                <p className="flex items-start gap-1.5 text-[10px] leading-tight text-muted-foreground min-w-0">
+                  <Info className="h-3 w-3 mt-px shrink-0 opacity-70" aria-hidden="true" />
+                  <span>{currentMode.summary}</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={resetCurrentMode}
+                  className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition-colors"
+                  title="Restore the recommended defaults for this mode"
+                >
+                  <RotateCcw className="h-3 w-3" /> Reset this mode
+                </button>
+              </div>
+              <ModeParamsForm
+                mode={mode}
+                params={syncedParams}
+                onChange={handleParamsChange}
+                endpointCount={endpointCount}
+              />
+            </div>
+          </>
+        )}
 
         {/* Footer row: target label + override + est + actions */}
-        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-border/60">
+        <div className={cn('flex flex-wrap items-center gap-2', !running && 'pt-1 border-t border-border/60')}>
+          {running && (
+            <span className="rounded-md border border-border bg-muted/60 px-2 py-1 text-[11px] font-medium">{currentMode.label}</span>
+          )}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
             <div>
               <div className="text-[10px] text-muted-foreground">
-                {mode === 'scenario'
+                {blockedReason
+                  ? <span className="text-amber-600 dark:text-amber-400">{blockedReason}</span>
+                  : mode === 'scenario'
                   ? hasSelection
                     ? <><span>Selected: </span><span className="text-foreground font-medium">{selectedName}</span><span className={`ml-1 rounded px-1 py-0.5 font-mono text-[9px] ${selectedTargetType === 'web' ? 'bg-cyan-500/10 text-cyan-400' : 'bg-blue-500/10 text-blue-400'}`}>{selectedTargetType.toUpperCase()}</span></>
                     : <span className="inline-flex items-center gap-1 text-amber-500"><ArrowUp className="h-3 w-3" aria-hidden="true" />Select an API or Web endpoint in the list to run</span>
@@ -226,7 +243,7 @@ export function ExecutionControls({
             {mode !== 'scenario' ? (
               <Button
                 onClick={handleRunAll}
-                disabled={endpointCount === 0 || running}
+                disabled={endpointCount === 0 || running || Boolean(blockedReason)}
                 size="sm"
                 variant="outline"
                 className="h-8 gap-1.5"
@@ -237,7 +254,7 @@ export function ExecutionControls({
             ) : (
               <Button
                 onClick={handleRunAll}
-                disabled={endpointCount === 0 || running}
+                disabled={endpointCount === 0 || running || Boolean(blockedReason)}
                 size="sm"
                 variant="outline"
                 className="h-8 gap-1.5"
@@ -248,7 +265,7 @@ export function ExecutionControls({
             )}
             <Button
               onClick={handleRun}
-              disabled={!hasSelection || running}
+              disabled={!hasSelection || running || Boolean(blockedReason)}
               size="sm"
               title={runTitle}
               className="h-8 gap-1.5 bg-emerald-600 hover:bg-emerald-600/90 text-white"

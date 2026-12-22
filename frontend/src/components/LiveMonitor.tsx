@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { VirtualList } from './VirtualList'
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
+import { Card, CardContent, CardHeader } from './ui/card'
 import { Button } from './ui/button'
 import { Badge } from './ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs'
@@ -9,11 +9,8 @@ import { OperationsChart } from './OperationsChart'
 import { bucketBySecond } from '../lib/chartMath'
 import { Sparkline } from './charts/Sparkline'
 import {
-  appendBounded,
-  deriveInstantRps,
   percentile,
   type ChartPoint,
-  type StatsSnapshot,
 } from './liveMonitorMetrics'
 import { RunResponse } from '../types'
 import { Copy, Check, Play, Pause, Download, ChevronDown, History, Loader2 } from 'lucide-react'
@@ -50,7 +47,7 @@ interface Props {
   maxRequests?: number
   runQueue?: RunQueueProgress | null
   runningName?: string
-  onStop: () => void
+  chartPoints: ChartPoint[]
   onClear: () => void
   onViewHistory?: () => void
 }
@@ -62,7 +59,7 @@ const statusBadge: Record<RunStatus, { label: string; className: string }> = {
   stopped:  { label: 'Stopped',   className: 'bg-yellow-500/15 text-yellow-600 dark:text-yellow-400' },
 }
 
-export default function LiveMonitor({ logs, responses, stats, status, maxRequests, runQueue, runningName, onStop, onClear, onViewHistory }: Props) {
+export default function LiveMonitor({ logs, responses, chartPoints, stats, status, maxRequests, runQueue, runningName, onClear, onViewHistory }: Props) {
   const logRef = useRef<HTMLDivElement>(null)
   const responsesListRef = useRef<HTMLDivElement>(null)
   const exportRef = useRef<HTMLDivElement>(null)
@@ -73,9 +70,7 @@ export default function LiveMonitor({ logs, responses, stats, status, maxRequest
   const [liveElapsed, setLiveElapsed] = useState(0)
   const [logFilter, setLogFilter] = useState<LogFilter>('all')
   const [showExportMenu, setShowExportMenu] = useState(false)
-  const [chartPoints, setChartPoints] = useState<ChartPoint[]>([])
   const [chartExpanded, setChartExpanded] = useState(false)
-  const previousSnapshotRef = useRef<StatsSnapshot | null>(null)
 
   const { exportRun, exporting } = useExport()
 
@@ -104,36 +99,6 @@ export default function LiveMonitor({ logs, responses, stats, status, maxRequest
     const id = setInterval(() => setLiveElapsed((s) => s + 1), 1000)
     return () => clearInterval(id)
   }, [status]) // reset when status changes
-
-  // Reset chart history when a new run starts.
-  useEffect(() => {
-    if (status === 'running') {
-      setChartPoints([])
-      previousSnapshotRef.current = null
-    }
-  }, [status])
-
-  // Append a bounded chart point as attempts advance.
-  useEffect(() => {
-    const last = stats.latency_ms?.last
-    const elapsed = stats.elapsed_s
-    if (status !== 'running' || stats.attempts <= 0 || last == null || elapsed == null) return
-
-    const current: StatsSnapshot = { attempts: stats.attempts, elapsed_s: elapsed }
-    const previous = previousSnapshotRef.current
-    const instantRps = previous ? deriveInstantRps(previous, current) : (stats.rps ?? 0)
-    previousSnapshotRef.current = current
-    if (instantRps == null || !Number.isFinite(last) || last < 0) return
-
-    setChartPoints((history) => appendBounded(history, {
-      attempt: stats.attempts,
-      elapsed,
-      latency: last,
-      rps: instantRps,
-      errorRate: stats.attempts > 0 ? ((stats.errors + stats.rate_limited) / stats.attempts) * 100 : 0,
-      errorCount: stats.errors + stats.rate_limited,
-    }, 3600))
-  }, [stats.attempts, stats.elapsed_s, stats.latency_ms?.last, stats.rps, stats.errors, stats.rate_limited, status])
 
   const selected = responses.find((r) => r.attempt === selectedAttempt) ?? null
   const successRate = stats.attempts > 0 ? Math.round((stats.success / stats.attempts) * 100) : 0
@@ -194,10 +159,9 @@ export default function LiveMonitor({ logs, responses, stats, status, maxRequest
   const canExport = responses.length > 0 || logs.length > 0
 
   return (
-    <Card>
+    <Card className="rounded-none border-0 bg-transparent shadow-none">
       <CardHeader className="flex flex-row items-center justify-between py-2.5 px-4">
         <div className="flex items-center gap-3">
-          <CardTitle className="text-sm">Live Monitor</CardTitle>
           <Badge className={badge.className}>{badge.label}</Badge>
           {runningName && status === 'running' && (
             <span className="text-xs text-muted-foreground truncate max-w-[260px]">
@@ -206,10 +170,6 @@ export default function LiveMonitor({ logs, responses, stats, status, maxRequest
           )}
         </div>
         <div className="flex items-center gap-2">
-          {status === 'running' && (
-            <Button variant="destructive" size="sm" onClick={onStop}>Stop</Button>
-          )}
-
           {/* Export dropdown */}
           <div ref={exportRef} className="relative">
             <Button

@@ -11,7 +11,14 @@ Beacon provides real-time monitoring while running requests.
 
 ## How it Works
 
-When you run an endpoint (or a folder), results are streamed live to the monitoring panel.
+When you run an endpoint (or a folder), results are streamed live to the
+**Live monitor** tab of the results panel under the endpoint list. Drag the top
+edge of the panel to resize it, or collapse it with the arrow on the right.
+
+Results belong to the project they were started in. You can switch projects or
+open another page during a run: the bar at the top of the window shows what is
+running, with **Open** to return to it and **Stop** to end it. Beacon runs one
+load test or scenario at a time.
 
 You can filter by status and view individual response bodies.
 

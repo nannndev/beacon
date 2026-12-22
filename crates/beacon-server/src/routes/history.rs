@@ -1,4 +1,5 @@
 use crate::history::{compare_details, report, HistoryError, RunStart, StepStart, RUN_CONFIG_KEYS};
+use crate::run_scope::RunScope;
 use crate::state::AppState;
 use axum::{
     extract::{Path, Query, State},
@@ -31,15 +32,6 @@ fn map_err(e: HistoryError) -> ApiError {
 
 fn detail_or_404(state: &AppState, id: &str) -> Result<Value, ApiError> {
     state.history.get_run(id).map_err(map_err)?.ok_or_else(|| err(StatusCode::NOT_FOUND, "Run not found"))
-}
-
-/// Active project `(id, name)` for new history rows.
-pub fn active_project(state: &AppState) -> (String, String) {
-    let store = state.store.read();
-    store
-        .get_active_project()
-        .map(|p| (p.id.clone(), p.name.clone()))
-        .unwrap_or_else(|| ("unknown".into(), "Unknown project".into()))
 }
 
 /// Scalar execution controls only; request data never reaches history.
@@ -97,21 +89,21 @@ pub async fn create_history_group(State(state): State<AppState>, Json(data): Jso
         Some(a) if !a.is_empty() => a.iter().map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).collect(),
         _ => return Err(err(StatusCode::BAD_REQUEST, "endpoint_ids must be a non-empty list")),
     };
+    let scope = RunScope::resolve(&state, &data)?;
     let mut steps = Vec::new();
     for (i, id) in ids.iter().enumerate() {
-        let t = state.find_test(id).ok_or_else(|| err(StatusCode::NOT_FOUND, "One or more endpoints were not found"))?;
+        let t = scope.find_test(id).ok_or_else(|| err(StatusCode::NOT_FOUND, "One or more endpoints were not found"))?;
         steps.push(StepStart { sequence: i as i64, endpoint_id: t.id, endpoint_name: t.name, method: t.method, url_template: t.url });
     }
     let mut snapshot = scalar_config(&data);
     let mode = data["mode"].as_str().filter(|s| !s.is_empty()).unwrap_or("load").to_string();
     snapshot.insert("mode".into(), json!(mode));
-    let (project_id, project_name) = active_project(&state);
     let history_id = uuid::Uuid::new_v4().to_string();
     let created = state.history.start(
         RunStart {
             id: history_id.clone(),
-            project_id,
-            project_name,
+            project_id: scope.project_id,
+            project_name: scope.project_name,
             source_type,
             target_id: data["target_id"].as_str().map(str::to_string),
             target_name: data["target_name"].as_str().filter(|s| !s.is_empty()).unwrap_or("Run all endpoints").to_string(),

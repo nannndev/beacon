@@ -1,7 +1,6 @@
 use crate::history::History;
 use crate::sharing::SharingService;
 use crate::store::Store;
-use beacon_core::EndpointTest;
 use beacon_gateway::{GatewayEngine, GatewayStore};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -27,6 +26,7 @@ pub struct RunStatusResponse {
 pub struct ActiveRun {
     pub id: String,
     pub test_id: String,
+    pub project_id: String,
     pub status: Arc<RwLock<String>>,
     pub stop_flag: Arc<AtomicBool>,
     pub stats: Arc<RwLock<Value>>,
@@ -40,10 +40,11 @@ pub struct ActiveRun {
 }
 
 impl ActiveRun {
-    pub fn new(id: String, test_id: String) -> Self {
+    pub fn new(id: String, test_id: String, project_id: String) -> Self {
         Self {
             id,
             test_id,
+            project_id,
             status: Arc::new(RwLock::new("running".into())),
             stop_flag: Arc::new(AtomicBool::new(false)),
             stats: Arc::new(RwLock::new(json!({
@@ -100,11 +101,6 @@ impl AppState {
             sharing,
             monitor: Arc::default(),
         }
-    }
-
-    pub fn find_test(&self, id: &str) -> Option<EndpointTest> {
-        let store = self.store.read();
-        store.current_config.tests.iter().find(|t| t.id == id).cloned()
     }
 
     pub fn broadcast_ws(&self, msg: Value) {

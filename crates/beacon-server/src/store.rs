@@ -479,6 +479,31 @@ impl Store {
         self.save()
     }
 
+    /// Stores values a run extracted in that run's own environment, and in the live
+    /// config when that environment is the one on screen. Does not write to disk.
+    pub fn apply_extracted(&mut self, project_id: &str, environment_id: Option<&str>, values: &HashMap<String, String>) {
+        let is_live = self.get_active_project().is_some_and(|p| {
+            p.id == project_id && Self::get_active_env(p).map(|e| e.id.as_str()) == environment_id
+        });
+        if is_live {
+            self.current_config.variables.write().extend(values.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        let Some(env) = self
+            .projects
+            .iter_mut()
+            .find(|p| p.id == project_id)
+            .and_then(|p| p.environments.iter_mut().find(|e| Some(e.id.as_str()) == environment_id))
+        else {
+            return;
+        };
+        for (name, value) in values {
+            // Same rule as save_active_project: globals never leak into an environment.
+            if !self.global_variables.contains_key(name) {
+                env.variables.insert(name.clone(), Value::String(value.clone()));
+            }
+        }
+    }
+
     pub fn list_projects(&mut self) -> Vec<Value> {
         self.save_active_project();
         self.projects

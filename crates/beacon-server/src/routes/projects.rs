@@ -123,6 +123,8 @@ pub async fn switch_project(
         ));
     }
 
+    // Flush live values into the project being left before its config is replaced.
+    store.save_active_project();
     store.current_project_id = Some(project_id.clone());
     store.sync_current_config();
     if let Err(e) = store.save() {

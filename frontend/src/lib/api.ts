@@ -265,6 +265,9 @@ export interface DatasetSummary {
 }
 
 export interface ScenarioOptions {
+  /** Project and environment to run in; default to the active ones. */
+  project_id?: string
+  environment_id?: string
   dataset?: DatasetSpec
   continue_on_error?: boolean
   retries?: number
@@ -536,7 +539,7 @@ export const api = {
   // Endpoints
   createTest: (test: Partial<Endpoint>) => req<Endpoint>('/tests', jsonInit('POST', test)),
   // Single synchronous send — returns the full response for inspection.
-  sendOnce: (testId: string, opts?: { retries?: number; retry_delay?: number; draft?: Record<string, unknown> }) =>
+  sendOnce: (testId: string, opts?: { project_id?: string; environment_id?: string; retries?: number; retry_delay?: number; draft?: Record<string, unknown> }) =>
     req<SendResponse>('/send', jsonInit('POST', { test_id: testId, ...opts })),
   listSends: (testId: string) =>
     req<{ items: SendRecord[] }>(`/sends?test_id=${encodeURIComponent(testId)}`),

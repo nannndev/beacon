@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from './ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
-import { Plus, Settings, Globe, PanelLeftClose, PanelLeftOpen, FileStack, ListVideo, Sparkles, Plug, History, GripVertical, Radio, SquareTerminal, Bot, ShieldCheck } from 'lucide-react'
+import { Plus, Globe, PanelLeftClose, PanelLeftOpen, FileStack, Sparkles, Plug, History, GripVertical, Radio, SquareTerminal, Bot, ShieldCheck, Loader2, CheckCircle2, AlertCircle, CircleStop } from 'lucide-react'
 import { Project, TestConfig } from '../types'
 import { BrandMark } from './BrandMark'
 import { useAppVersion } from '../hooks/useAppVersion'
 import { cn } from '@/lib/utils'
+import type { RunOutcome } from '../lib/runSession'
 
 interface Props {
   projects: Project[]
   currentProjectId: string
-  currentProject?: Project
   config: TestConfig
   collapsed: boolean
   onToggleCollapse: () => void
@@ -21,28 +20,53 @@ interface Props {
   onAddSampleProject: () => void
   sampleProjectExists: boolean
   sampleProjectBusy: boolean
-  onSwitchEnv: (envId: string) => void
-  onManageEnv: () => void
   onGlobalVars: () => void
   onNewEndpoint: () => void
-  onRunAll?: () => void
-  runAllDisabled?: boolean
   onOpenMcp?: () => void
   onOpenCli?: () => void
   onOpenGateway?: () => void
   onOpenSecurity?: () => void
   onOpenHistory: () => void
+  /** Project that owns the active run. */
+  runningProjectId?: string | null
+  /** Runs that ended while their project was not open. */
+  unseenOutcomes?: Record<string, RunOutcome>
   activeView?: 'workspace' | 'history' | 'mcp' | 'cli' | 'gateway' | 'security'
 }
 
+const OUTCOME_MARK = {
+  finished: { icon: CheckCircle2, label: 'Run finished', className: 'text-emerald-600 dark:text-emerald-400' },
+  failed: { icon: AlertCircle, label: 'Run finished with errors', className: 'text-red-600 dark:text-red-400' },
+  stopped: { icon: CircleStop, label: 'Run stopped', className: 'text-amber-600 dark:text-amber-400' },
+} as const
+
+/** Run state of a project: an icon with a label, so it never relies on color alone. */
+function RunMark({ running, outcome, compact = false }: { running: boolean; outcome?: RunOutcome; compact?: boolean }) {
+  const mark = running
+    ? { icon: Loader2, label: 'Running', className: 'text-emerald-600 dark:text-emerald-400' }
+    : outcome ? OUTCOME_MARK[outcome] : null
+  if (!mark) return null
+  const Icon = mark.icon
+  return (
+    <span
+      role="img"
+      aria-label={mark.label}
+      title={mark.label}
+      className={cn('shrink-0', mark.className, compact && 'absolute -right-1 -top-1 rounded-full bg-background p-0.5')}
+    >
+      <Icon className={cn('h-3.5 w-3.5', running && 'animate-spin motion-reduce:animate-none')} />
+    </span>
+  )
+}
+
 export function Sidebar({
-  projects, currentProjectId, currentProject, config, collapsed, onToggleCollapse,
+  projects, currentProjectId, config, collapsed, onToggleCollapse,
   onReorderProjects,
   onSwitchProject, onNewProject, onJoinProject, onAddSampleProject, sampleProjectExists, sampleProjectBusy,
-  onSwitchEnv, onManageEnv, onGlobalVars, onNewEndpoint, onRunAll, runAllDisabled,
+  onGlobalVars, onNewEndpoint,
   onOpenMcp, onOpenCli, onOpenGateway, onOpenSecurity, onOpenHistory, activeView = 'workspace',
+  runningProjectId = null, unseenOutcomes = {},
 }: Props) {
-  const envs = currentProject?.environments || []
   const version = useAppVersion()
   const [draggedProjectId, setDraggedProjectId] = useState<string | null>(null)
   const [projectDrop, setProjectDrop] = useState<{ id: string; after: boolean } | null>(null)
@@ -150,21 +174,20 @@ export function Sidebar({
                 onPointerDown={(event) => startProjectPointer(event, p.id)}
                 onClick={() => onSwitchProject(p.id)}
                 title={p.name}
+                aria-label={p.name}
                 className={`relative h-9 w-9 cursor-grab rounded-lg text-xs font-semibold uppercase transition-all flex items-center justify-center active:scale-95 ${projectDropClass(p.id)} ${draggedProjectId === p.id ? 'opacity-40' : ''} ${
                   active ? 'bg-primary text-primary-foreground shadow-sm animate-nav-pop' : 'hover:bg-muted text-muted-foreground'
                 }`}
               >
                 {active && <span className="absolute -left-1.5 h-5 w-1 rounded-full bg-cyan-400" />}
                 {p.name.trim().charAt(0) || '?'}
+                <RunMark running={p.id === runningProjectId} outcome={unseenOutcomes[p.id]} compact />
               </button>
             )
           })}
         </div>
 
         <div className="w-8 border-t border-border my-1" />
-        <Button size="icon" variant="ghost" className="h-8 w-8" title="Manage environments" onClick={onManageEnv}>
-          <Settings className="h-4 w-4" />
-        </Button>
         <Button size="icon" variant="ghost" className="h-8 w-8" title="Global variables" onClick={onGlobalVars}>
           <Globe className="h-4 w-4" />
         </Button>
@@ -237,6 +260,7 @@ export function Sidebar({
                 {p.name.trim().charAt(0) || '?'}
               </span>
               <span className="min-w-0 flex-1 truncate leading-tight">{p.name}</span>
+              <RunMark running={p.id === runningProjectId} outcome={unseenOutcomes[p.id]} />
               {active && (
                 <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{config.tests.length}</span>
               )}
@@ -259,54 +283,17 @@ export function Sidebar({
         </div>
       )}
 
+      {/* Home of the floating AI agent, so it never sits on top of a control. */}
+      <div data-agent-dock aria-hidden="true" className="h-[88px] shrink-0 border-t border-border bg-muted/15" />
       <div className="shrink-0 space-y-2 border-t border-border bg-muted/15 p-2.5">
-        <div>
-          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Environment
-          </div>
-          <div className="flex gap-1.5">
-            <Select
-              value={currentProject?.current_environment_id || ''}
-              onValueChange={(val) => { if (val) onSwitchEnv(val) }}
-            >
-              <SelectTrigger className="h-7 flex-1 text-[11px]">
-                <SelectValue placeholder="No environment" />
-              </SelectTrigger>
-              <SelectContent>
-                {envs.map((env) => (
-                  <SelectItem key={env.id} value={env.id}>{env.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button variant="outline" size="icon" className="h-7 w-7 shrink-0" title="Global variables" onClick={onGlobalVars}>
-              <Globe className="h-3 w-3" />
-            </Button>
-            <Button variant="outline" size="icon" className="h-7 w-7 shrink-0" title="Manage environments" onClick={onManageEnv}>
-              <Settings className="h-3 w-3" />
-            </Button>
-          </div>
-          <div className="mt-1.5 truncate font-mono text-[9px] text-muted-foreground" title={config.base_url}>
-            {config.base_url || 'base url not set'}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-1.5">
-          <Button onClick={onNewEndpoint} className="h-8 gap-1.5 px-2 text-[10px]" size="sm">
-            <Plus className="h-3 w-3" /> Endpoint
-          </Button>
-          {onRunAll && (
-            <Button
-              variant="outline"
-              onClick={onRunAll}
-              disabled={runAllDisabled || config.tests.length === 0}
-              className="h-8 gap-1.5 px-2 text-[10px]"
-            >
-              <ListVideo className="h-3 w-3" /> Run All
-            </Button>
-          )}
-        </div>
+        <Button onClick={onNewEndpoint} className="h-8 w-full gap-1.5 px-2 text-xs" size="sm">
+          <Plus className="h-3.5 w-3.5" /> New endpoint
+        </Button>
 
         <div className="flex items-center gap-0.5">
+          <Button size="icon" variant="ghost" className="h-7 w-7" title="Global variables" onClick={onGlobalVars}>
+            <Globe className="h-3.5 w-3.5" />
+          </Button>
           {onOpenMcp && (
             <Button size="icon" variant="ghost" className="h-7 w-7" title="MCP Server" onClick={onOpenMcp}>
               <Plug className="h-3.5 w-3.5" />

@@ -23,9 +23,14 @@ interface AgentTriggerProps {
   status?: AgentLiveStatus
   onAnchorChange?: (origin: { x: number; y: number }) => void
   onAction?: (action: AgentBubbleAction) => void
+  /** Changes whenever the page layout does, so the dock is looked up again. */
+  layoutKey?: string
+  /** No room to dock: stay out of the way unless there is something to report. */
+  quiet?: boolean
 }
 
 const POS_STORAGE_KEY = 'beacon.agent.char_pos.v1'
+const DOCKED_STORAGE_KEY = 'beacon.agent.docked.v1'
 const CHAR_W = 74
 const CHAR_H = 82
 const MARGIN = 14
@@ -63,16 +68,41 @@ function getInitialPosition(): { x: number; y: number } {
   return clampPosition(window.innerWidth - CHAR_W - 24, window.innerHeight - CHAR_H - 22)
 }
 
+/** The sidebar slot reserved for the character, when the current page has one. */
+function dockRect(): DOMRect | null {
+  return document.querySelector('[data-agent-dock]')?.getBoundingClientRect() ?? null
+}
+
+function clampToDock(x: number, dock: DOMRect): { x: number; y: number } {
+  const minX = dock.left + 8
+  return {
+    x: Math.max(minX, Math.min(dock.right - CHAR_W - 8, x)),
+    y: dock.top + (dock.height - CHAR_H) / 2,
+  }
+}
+
+function readDocked(): boolean {
+  try {
+    return localStorage.getItem(DOCKED_STORAGE_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
 export function AgentTrigger({
   open,
   onClick,
   status,
   onAnchorChange,
   onAction,
+  layoutKey,
+  quiet = false,
 }: AgentTriggerProps) {
   const [hovered, setHovered] = useState(false)
   const [quipIdx, setQuipIdx] = useState(0)
   const [pos, setPos] = useState<{ x: number; y: number }>(getInitialPosition)
+  // Docked until the user drags the character out; dropping it on the slot docks it again.
+  const [docked, setDocked] = useState(readDocked)
   const [dragging, setDragging] = useState(false)
   const [dragTilt, setDragTilt] = useState(0)
   const [look, setLook] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
@@ -133,6 +163,16 @@ export function AgentTrigger({
     return () => window.clearTimeout(tm)
   }, [open])
 
+  useEffect(() => {
+    const place = () => {
+      const dock = docked ? dockRect() : null
+      setPos((prev) => (dock ? clampToDock(prev.x, dock) : docked ? getInitialPosition() : clampPosition(prev.x, prev.y)))
+    }
+    place()
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
+  }, [docked, layoutKey])
+
   // Cursor eye-tracking
   useEffect(() => {
     if (open) return
@@ -186,11 +226,14 @@ export function AgentTrigger({
         }
 
         const cur = posRef.current
+        const dock = docked ? dockRect() : null
         const maxX = Math.max(MARGIN, window.innerWidth - CHAR_W - MARGIN)
         const dir: 1 | -1 =
           cur.x < maxX * 0.25 ? 1 : cur.x > maxX * 0.75 ? -1 : Math.random() < 0.5 ? 1 : -1
         const distance = 90 + Math.random() * 110
-        const clampedTarget = clampPosition(cur.x + dir * distance, cur.y)
+        const clampedTarget = dock
+          ? clampToDock(cur.x + (cur.x > dock.left + dock.width / 2 - CHAR_W / 2 ? -1 : 1) * distance, dock)
+          : clampPosition(cur.x + dir * distance, cur.y)
         const actualDist = clampedTarget.x - cur.x
         if (Math.abs(actualDist) < 28) {
           setIdleAction('jump')
@@ -214,13 +257,13 @@ export function AgentTrigger({
           const elapsed = now - t0
           const p = Math.min(1, elapsed / duration)
           const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2
-          const next = clampPosition(startX + actualDist * eased, startY)
+          const next = dock ? { x: startX + actualDist * eased, y: startY } : clampPosition(startX + actualDist * eased, startY)
           setPos(next)
           if (p < 1) {
             rafId = window.requestAnimationFrame(step)
           } else {
             try {
-              localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(next))
+              if (!dock) localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(next))
             } catch {
               // ignore storage errors
             }
@@ -239,19 +282,13 @@ export function AgentTrigger({
       window.clearTimeout(actionTimeoutId)
       if (rafId) window.cancelAnimationFrame(rafId)
     }
-  }, [state, hovered, dragging, open])
+  }, [state, hovered, dragging, open, docked, layoutKey])
 
   useEffect(() => {
     if (state !== 'idle' || open) return
     const id = window.setInterval(() => setQuipIdx((i) => i + 1), 9000)
     return () => window.clearInterval(id)
   }, [state, open])
-
-  useEffect(() => {
-    const onResize = () => setPos((prev) => clampPosition(prev.x, prev.y))
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
 
   useEffect(() => {
     if (!dragging) return
@@ -282,8 +319,15 @@ export function AgentTrigger({
 
       if (d.moved) {
         const finalPos = clampPosition(d.originX + (e.clientX - d.startX), d.originY + (e.clientY - d.startY))
-        setPos(finalPos)
+        const dock = dockRect()
+        const centerX = finalPos.x + CHAR_W / 2
+        const centerY = finalPos.y + CHAR_H / 2
+        const onDock = dock !== null && centerX >= dock.left && centerX <= dock.right && centerY >= dock.top && centerY <= dock.bottom
+        setPos(onDock ? clampToDock(finalPos.x, dock) : finalPos)
+        setDocked(onDock)
         try {
+          localStorage.setItem(DOCKED_STORAGE_KEY, onDock ? '1' : '0')
+          if (onDock) return
           localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(finalPos))
         } catch {
           // ignore
@@ -304,7 +348,7 @@ export function AgentTrigger({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dragging, onClick])
 
-  if (open || hiddenForDrawer) return null
+  if (open || hiddenForDrawer || (quiet && docked && state === 'idle')) return null
 
   const mood: CharacterMood = dragging
     ? 'dragging'

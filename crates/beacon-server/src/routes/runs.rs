@@ -1,5 +1,6 @@
 use crate::history::{RunStart, StepStart};
-use crate::routes::history::{active_project, scalar_config};
+use crate::routes::history::scalar_config;
+use crate::run_scope::RunScope;
 use crate::state::{ActiveRun, AppState};
 use axum::{
     extract::{Path, State},
@@ -27,7 +28,8 @@ pub async fn send_single(
         }
     };
 
-    let mut test = match state.find_test(&test_id) {
+    let scope = RunScope::resolve(&state, &payload)?;
+    let mut test = match scope.find_test(&test_id) {
         Some(t) => t,
         None => {
             return Err((
@@ -60,12 +62,7 @@ pub async fn send_single(
         test.inherited_auth = inherited_auth;
     }
 
-    let config = {
-        let store = state.store.read();
-        store.current_config.clone()
-    };
-
-    let tester = APITester::new(test, config, 1, 0, 1, None);
+    let tester = APITester::new(test, scope.config.clone(), 1, 0, 1, None);
     let output = match tester.execute_single().await {
         Ok(out) => out,
         Err(err) => {
@@ -88,6 +85,7 @@ pub async fn send_single(
     };
 
     if !output.extracted.is_empty() {
+        scope.store_extracted(&state, &output.extracted);
         let mut store = state.store.write();
         let _ = store.save();
     }
@@ -136,7 +134,8 @@ pub async fn start_run(
         }
     };
 
-    let test = match state.find_test(&test_id) {
+    let scope = RunScope::resolve(&state, &payload)?;
+    let test = match scope.find_test(&test_id) {
         Some(t) => t,
         None => {
             return Err((
@@ -170,7 +169,7 @@ pub async fn start_run(
         .to_string();
 
     let run_id = Uuid::new_v4().simple().to_string()[..16].to_string();
-    let active_run = Arc::new(ActiveRun::new(run_id.clone(), test_id));
+    let active_run = Arc::new(ActiveRun::new(run_id.clone(), test_id, scope.project_id.clone()));
 
     {
         let mut runs = state.runs.write();
@@ -190,12 +189,11 @@ pub async fn start_run(
         snapshot.insert("method".into(), json!(test.method));
         snapshot.insert("url_template".into(), json!(test.url));
         snapshot.insert("target_type".into(), json!(test.target_type));
-        let (project_id, project_name) = active_project(&state);
         state.history.start(
             RunStart {
                 id: history_id.clone(),
-                project_id,
-                project_name,
+                project_id: scope.project_id.clone(),
+                project_name: scope.project_name.clone(),
                 source_type: "endpoint".into(),
                 target_id: Some(test.id.clone()),
                 target_name: test.name.clone(),
@@ -204,11 +202,6 @@ pub async fn start_run(
             },
             vec![StepStart { sequence: step_index, endpoint_id: test.id.clone(), endpoint_name: test.name.clone(), method: test.method.clone(), url_template: test.url.clone() }],
         )
-    };
-
-    let config = {
-        let store = state.store.read();
-        store.current_config.clone()
     };
 
     let run_clone = Arc::clone(&active_run);
@@ -221,7 +214,7 @@ pub async fn start_run(
     tokio::spawn(async move {
         let tester = APITester::new(
             test,
-            config,
+            scope.config.clone(),
             concurrency,
             delay_ms,
             max_requests,
@@ -246,6 +239,7 @@ pub async fn start_run(
             params["delay"] = json!(0.001);
         }
 
+        let mut extracted_any = false;
         let snap = tester
             .run_mode(
                 &mode_clone,
@@ -257,6 +251,10 @@ pub async fn start_run(
                     state_clone.broadcast_ws(json!({ "type": "stats", "run_id": run_id_clone, "stats": snap_val }));
 
                     if let Some(out) = maybe_output {
+                        if !out.extracted.is_empty() {
+                            scope.store_extracted(&state_clone, &out.extracted);
+                            extracted_any = true;
+                        }
                         state_clone.history.record_response(&history_id_clone, step_index, Some(out.status), Some(out.time_ms), out.rate_limited, false, out.error.as_deref());
                         let out_val = serde_json::to_value(out).unwrap_or(json!({}));
                         {
@@ -279,6 +277,10 @@ pub async fn start_run(
             )
             .await;
 
+        if extracted_any {
+            let _ = state_clone.store.write().save();
+        }
+
         let stopped = run_clone.stop_flag.load(std::sync::atomic::Ordering::Relaxed);
         let outcome = if stopped { "stopped" } else { "completed" };
         state_clone.history.finish_step(&history_id_clone, step_index, outcome);
@@ -286,7 +288,7 @@ pub async fn start_run(
             state_clone.history.finish_run(&history_id_clone, outcome);
         }
         let final_snap = serde_json::to_value(&snap).unwrap_or(json!({}));
-        crate::notify::notify_active(&state_clone, &test_name, &mode_clone, &final_snap, outcome);
+        crate::notify::notify_project(&state_clone, &scope.project_id, &test_name, &mode_clone, &final_snap, outcome);
         *run_clone.stats.write() = final_snap.clone();
         *run_clone.status.write() = if stopped { "stopped" } else { "finished" }.into();
 
@@ -334,6 +336,7 @@ pub async fn get_status(
 
     Ok(Json(json!({
         "status": status,
+        "project_id": run.project_id,
         "stats": stats,
         "logs": logs,
         "responses": responses,

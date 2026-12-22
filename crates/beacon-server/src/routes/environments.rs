@@ -67,6 +67,8 @@ pub async fn switch_environment(
     Path((project_id, env_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let mut store = state.store.write();
+    // Flush live values into the environment being left before its config is replaced.
+    store.save_active_project();
     let proj = match store.projects.iter_mut().find(|p| p.id == project_id) {
         Some(p) => p,
         None => {
