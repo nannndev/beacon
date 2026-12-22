@@ -8,6 +8,7 @@ pub mod file_sync;
 pub mod git;
 pub mod github;
 pub mod routes;
+pub mod run_scope;
 pub mod sharing;
 pub mod state;
 pub mod store;

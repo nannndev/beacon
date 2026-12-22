@@ -2,7 +2,7 @@
 //! polled through `/status/:run_id`). Port of the Python scenario runner.
 
 use crate::history::{RunStart, StepStart};
-use crate::routes::history::active_project;
+use crate::run_scope::RunScope;
 use crate::state::{ActiveRun, AppState};
 use axum::{extract::State, http::StatusCode, response::Json};
 use beacon_core::{APITester, EndpointTest, TestConfig};
@@ -73,7 +73,7 @@ struct StepOutcome {
     status: Option<u16>,
     time_ms: Option<f64>,
     attempts: i64,
-    extracted: bool,
+    extracted: Vec<String>,
     error: Option<String>,
 }
 
@@ -111,7 +111,7 @@ async fn send_step(test: Option<&EndpointTest>, tid: &str, config: &TestConfig, 
             status: None,
             time_ms: None,
             attempts: 1,
-            extracted: false,
+            extracted: Vec::new(),
             error: Some("Endpoint not found".into()),
         };
     };
@@ -151,7 +151,7 @@ async fn send_step(test: Option<&EndpointTest>, tid: &str, config: &TestConfig, 
     if !failure.is_null() {
         record["failure"] = failure;
     }
-    StepOutcome { record, success, status, time_ms: Some(time_ms), attempts: attempt as i64, extracted: !extracted.is_empty(), error }
+    StepOutcome { record, success, status, time_ms: Some(time_ms), attempts: attempt as i64, extracted, error }
 }
 
 /// Live progress written into the polled `ActiveRun`.
@@ -297,14 +297,10 @@ async fn wait(dur: f64, stop: &(dyn Fn() -> bool + Sync)) {
     }
 }
 
-pub async fn execute(state: AppState, data: Value, stop: Arc<AtomicBool>, live_run: Option<Arc<ActiveRun>>) -> Result<Value, ApiError> {
+pub async fn execute(state: AppState, scope: RunScope, data: Value, stop: Arc<AtomicBool>, live_run: Option<Arc<ActiveRun>>) -> Result<Value, ApiError> {
     let s = Arc::new(parse(&data)?);
-    let (base_config, by_id) = {
-        let store = state.store.read();
-        let cfg = store.current_config.clone();
-        let by_id: HashMap<String, EndpointTest> = cfg.tests.iter().map(|t| (t.id.clone(), t.clone())).collect();
-        (cfg, by_id)
-    };
+    let base_config = scope.config.clone();
+    let by_id: HashMap<String, EndpointTest> = base_config.tests.iter().map(|t| (t.id.clone(), t.clone())).collect();
     let ids = &s.ids;
     let total_flows = s.virtual_users * s.iterations;
     let live = Arc::new(Live {
@@ -315,12 +311,11 @@ pub async fn execute(state: AppState, data: Value, stop: Arc<AtomicBool>, live_r
     live.init(ids, &by_id, total_flows);
 
     let history_id = uuid::Uuid::new_v4().simple().to_string()[..16].to_string();
-    let (project_id, project_name) = active_project(&state);
     state.history.start(
         RunStart {
             id: history_id.clone(),
-            project_id,
-            project_name,
+            project_id: scope.project_id.clone(),
+            project_name: scope.project_name.clone(),
             source_type: "scenario".into(),
             target_id: None,
             target_name: format!("Scenario · {} steps", ids.len()),
@@ -350,7 +345,10 @@ pub async fn execute(state: AppState, data: Value, stop: Arc<AtomicBool>, live_r
             }
             live.set_state(i, "running");
             let out = send_step(by_id.get(tid), tid, &base_config, &s).await;
-            changed |= out.extracted;
+            if !out.extracted.is_empty() {
+                scope.store_extracted(&state, &out.extracted);
+                changed = true;
+            }
             let mut record = out.record.clone();
             if by_id.contains_key(tid) {
                 record["success"] = json!(out.success);
@@ -376,7 +374,7 @@ pub async fn execute(state: AppState, data: Value, stop: Arc<AtomicBool>, live_r
         live.finalize(&states, stopped, None);
         state.history.finish_run(&history_id, finish_status(stopped, passed));
         let ok = steps.iter().filter(|st| st["success"] == true).count();
-        crate::notify::notify_active(&state, &format!("Scenario · {} steps", ids.len()), "scenario",
+        crate::notify::notify_project(&state, &scope.project_id, &format!("Scenario · {} steps", ids.len()), "scenario",
             &json!({ "attempts": steps.len(), "success": ok, "errors": steps.len() - ok }), if stopped { "stopped" } else { "completed" });
         return Ok(json!({
             "steps": steps, "passed": passed, "completed": steps.len(), "total": ids.len(),
@@ -502,7 +500,7 @@ pub async fn execute(state: AppState, data: Value, stop: Arc<AtomicBool>, live_r
         }));
     }
     state.history.finish_run(&history_id, finish_status(stopped, passed));
-    crate::notify::notify_active(&state, &format!("Scenario · {} steps", ids.len()), "scenario",
+    crate::notify::notify_project(&state, &scope.project_id, &format!("Scenario · {} steps", ids.len()), "scenario",
         &json!({ "attempts": completed_flows, "success": successful_flows, "errors": failed_flows }), if stopped { "stopped" } else { "completed" });
     Ok(json!({
         "steps": summaries, "passed": passed, "completed": summaries.len(), "total": ids.len(),
@@ -516,17 +514,19 @@ pub async fn execute(state: AppState, data: Value, stop: Arc<AtomicBool>, live_r
 }
 
 pub async fn run_scenario(State(state): State<AppState>, Json(data): Json<Value>) -> Result<Json<Value>, ApiError> {
-    execute(state, data, Arc::new(AtomicBool::new(false)), None).await.map(Json)
+    let scope = RunScope::resolve(&state, &data)?;
+    execute(state, scope, data, Arc::new(AtomicBool::new(false)), None).await.map(Json)
 }
 
 pub async fn start_scenario(State(state): State<AppState>, Json(data): Json<Value>) -> Result<Json<Value>, ApiError> {
     parse(&data)?;
+    let scope = RunScope::resolve(&state, &data)?;
     let run_id = uuid::Uuid::new_v4().simple().to_string()[..16].to_string();
-    let run = Arc::new(ActiveRun::new(run_id.clone(), String::new()));
+    let run = Arc::new(ActiveRun::new(run_id.clone(), String::new(), scope.project_id.clone()));
     state.runs.write().insert(run_id.clone(), run.clone());
     tokio::spawn(async move {
         let stop = run.stop_flag.clone();
-        let outcome = execute(state, data, stop.clone(), Some(run.clone())).await;
+        let outcome = execute(state, scope, data, stop.clone(), Some(run.clone())).await;
         let status = match outcome {
             Ok(result) => {
                 *run.result.write() = Some(result);

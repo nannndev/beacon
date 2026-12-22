@@ -90,11 +90,11 @@ pub fn maybe_notify(settings: Option<&Value>, target: &str, mode: &str, stats: &
     }
 }
 
-/// Notify using the active project's settings (the project the run belongs to).
-pub fn notify_active(state: &crate::state::AppState, target: &str, mode: &str, stats: &Value, outcome: &str) {
+/// Notify using the settings of the project the run belongs to, which may no longer be the active one.
+pub fn notify_project(state: &crate::state::AppState, project_id: &str, target: &str, mode: &str, stats: &Value, outcome: &str) {
     let (settings, project) = {
         let store = state.store.read();
-        match store.get_active_project() {
+        match store.projects.iter().find(|p| p.id == project_id) {
             Some(p) => (p.notifications.clone(), p.name.clone()),
             None => return,
         }
