@@ -31,7 +31,9 @@ export function WebSocketInspector({ response, loading }: Props) {
 
   if (!response) return null
 
-  const connected = response.ok && response.status !== 'timeout'
+  // `status` is typed as the numeric HTTP code; 'timeout' is the WebSocket-only
+  // value for "connected, but no message arrived in time".
+  const connected = response.ok && String(response.status) !== 'timeout'
   const error = !response.ok
 
   return (

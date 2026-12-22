@@ -21,7 +21,7 @@ function N({
     <div className="min-w-0 w-full">
       <Label className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
         <span>{label}{unit ? <span className="normal-case ml-0.5 opacity-70">({unit})</span> : ''}</span>
-        {help ? <CircleHelp className="h-3 w-3 cursor-help normal-case opacity-70" aria-label={`${label}: ${help}`} title={help} /> : null}
+        {help ? <span title={help}><CircleHelp className="h-3 w-3 cursor-help normal-case opacity-70" aria-label={`${label}: ${help}`} /></span> : null}
       </Label>
       <Input
         type="number"

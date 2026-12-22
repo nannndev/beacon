@@ -3,7 +3,6 @@
 import {
   TestConfig,
   Endpoint,
-  RunConfig,
   ProjectNotifications,
   MonitorResult,
   GatewayProvider,
@@ -25,6 +24,7 @@ import {
   ProjectGitBranchComparison,
 } from '../types'
 import { isDesktop } from './platform'
+import type { ExportedProjectEnvelope } from './projectExport'
 import type {
   HistoryCompareResult,
   HistoryDetail,
@@ -479,7 +479,7 @@ export const api = {
   initializeRepositoryProject: (path: string, name: string) =>
     req<LinkedProjectImportResult>('/projects/file-sync/initialize', jsonInit('POST', { path, name })),
   exportProject: (id: string, includeSecrets = false) =>
-    req<Record<string, unknown>>(`/projects/${id}/export?include_secrets=${includeSecrets ? 'true' : 'false'}`),
+    req<ExportedProjectEnvelope>(`/projects/${id}/export?include_secrets=${includeSecrets ? 'true' : 'false'}`),
   importProject: (payload: unknown) =>
     req<ImportProjectResponse>('/projects/import', jsonInit('POST', payload)),
 

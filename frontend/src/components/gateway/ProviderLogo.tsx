@@ -1,5 +1,3 @@
-import React from 'react'
-
 export interface ProviderLogoProps {
   provider: string
   size?: 'xs' | 'sm' | 'md' | 'lg' | number

@@ -25,6 +25,12 @@ export interface FlattenedEndpointItem {
   endpoint: Endpoint
 }
 
+/** Raw text bodies can reach exports as strings even though `Endpoint` models payloads as objects. */
+function hasPayloadContent(payload: Endpoint['payload'] | string | null | undefined): boolean {
+  if (!payload) return false
+  return typeof payload === 'string' ? payload.trim().length > 0 : Object.keys(payload).length > 0
+}
+
 export function flattenExportItems(items: CollectionItem[] = [], parentPath: string[] = []): FlattenedEndpointItem[] {
   const out: FlattenedEndpointItem[] = []
   for (const item of items) {
@@ -453,12 +459,7 @@ export function generateMarkdownDocs(envelope: ExportedProjectEnvelope): string 
       lines.push('')
     }
 
-    const hasPayload =
-      endpoint.payload_type !== 'none' &&
-      endpoint.payload &&
-      (typeof endpoint.payload === 'string'
-        ? endpoint.payload.trim().length > 0
-        : Object.keys(endpoint.payload).length > 0)
+    const hasPayload = endpoint.payload_type !== 'none' && hasPayloadContent(endpoint.payload)
 
     if (hasPayload) {
       lines.push(`#### Request Body (\`${endpoint.payload_type || 'json'}\`)`)
@@ -563,12 +564,7 @@ export function generateInteractiveHtmlDocs(envelope: ExportedProjectEnvelope): 
       const extractors = Object.entries(endpoint.extractors || {}).filter(([k]) => Boolean(k))
       const assertions = endpoint.assertions || []
 
-      const hasPayload =
-        endpoint.payload_type !== 'none' &&
-        endpoint.payload &&
-        (typeof endpoint.payload === 'string'
-          ? endpoint.payload.trim().length > 0
-          : Object.keys(endpoint.payload).length > 0)
+      const hasPayload = endpoint.payload_type !== 'none' && hasPayloadContent(endpoint.payload)
 
       const payloadFormatted = hasPayload
         ? typeof endpoint.payload === 'string'

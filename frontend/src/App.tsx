@@ -1,5 +1,5 @@
 import { useCallback, useState, useEffect, useRef } from 'react'
-import { TestConfig, Project, Endpoint, RunConfig, CollectionItem, ProjectNotifications, SharingStatus, AgentContextPayload, AgentLiveStatus, AgentBubbleAction } from './types'
+import { TestConfig, Project, Endpoint, EndpointAssertion, RunConfig, CollectionItem, ProjectNotifications, SharingStatus, AgentContextPayload, AgentLiveStatus, AgentBubbleAction } from './types'
 import { flattenItems, collectRequestsUnderFolder } from './lib/utils'
 import { insertIntoFolder, renameItem, duplicateFolder, removeItem } from './lib/tree'
 import { Sidebar } from './components/Sidebar'
@@ -119,7 +119,7 @@ function App() {
   const [scenarioBusy, setScenarioBusy] = useState(false)
   const [scenarioRunId, setScenarioRunId] = useState<string | null>(null)
   const [scenarioPlan, setScenarioPlan] = useState<{ params: ScenarioParams; startedAt: number } | null>(null)
-  const [scenarioEndpoints, setScenarioEndpoints] = useState<Array<{ id: string; name: string; method?: string; targetType?: 'api' | 'web' }>>([])
+  const [scenarioEndpoints, setScenarioEndpoints] = useState<Array<{ id: string; name: string; method?: string; targetType?: Endpoint['target_type'] }>>([])
   const [sampleProjectBusy, setSampleProjectBusy] = useState(false)
   const [showExportDialog, setShowExportDialog] = useState(false)
   const [exportInitialFormat, setExportInitialFormat] = useState<ProjectExportFormat>('html')
@@ -504,10 +504,6 @@ function App() {
     setShowExportDialog(true)
   }
 
-  const exportProject = async () => {
-    openExportDialog('html')
-  }
-
   // Parse + send to backend; throws so ImportDialog can surface the error inline.
   const doImport = async (payload: unknown) => {
     const res = await api.importProject(payload)
@@ -882,7 +878,7 @@ function App() {
     const added: any[] = []
 
     if (!currentAssertions.some((a) => a.type === 'status')) {
-      const rule = { type: 'status', op: 'eq', value: res.status || 200, value_type: 'number' }
+      const rule: EndpointAssertion = { type: 'status', op: 'eq', value: res.status || 200, value_type: 'number' }
       currentAssertions.push(rule)
       added.push(rule)
     }
@@ -890,7 +886,7 @@ function App() {
     if (!currentAssertions.some((a) => a.type === 'time_ms')) {
       const timeMs = res.time_ms || 200
       const budgetMs = Math.max(1000, Math.ceil((timeMs * 2.5) / 100) * 100)
-      const rule = { type: 'time_ms', op: 'lt', value: budgetMs, value_type: 'number' }
+      const rule: EndpointAssertion = { type: 'time_ms', op: 'lt', value: budgetMs, value_type: 'number' }
       currentAssertions.push(rule)
       added.push(rule)
     }
@@ -898,7 +894,7 @@ function App() {
     const contentType = res.headers?.['content-type'] || res.headers?.['Content-Type'] || res.content_type
     if (contentType && !currentAssertions.some((a) => a.type === 'header' && (a.name || '').toLowerCase() === 'content-type')) {
       const mime = contentType.toLowerCase().includes('json') ? 'application/json' : contentType.split(';')[0].trim()
-      const rule = { type: 'header', name: 'content-type', op: 'contains', value: mime, value_type: 'string' }
+      const rule: EndpointAssertion = { type: 'header', name: 'content-type', op: 'contains', value: mime, value_type: 'string' }
       currentAssertions.push(rule)
       added.push(rule)
     }
@@ -1065,13 +1061,14 @@ function App() {
     selectedHistoryRunId: appView.view === 'history' ? (appView.runId || null) : null,
     lastSendResult: sendResult?.response
       ? {
-          status_code: sendResult.response.status_code,
-          elapsed_ms: Math.round(sendResult.response.elapsed_ms),
+          // The backend reports status 0 when no response arrived.
+          status_code: sendResult.response.status || undefined,
+          elapsed_ms: Math.round(sendResult.response.time_ms),
           ok: sendResult.response.ok,
           error: sendResult.response.error,
           body_preview: (sendResult.response.body || '').slice(0, 600),
-          assertions_passed: sendResult.response.assertions?.filter((a) => a.passed).length,
-          assertions_failed: sendResult.response.assertions?.filter((a) => !a.passed).length,
+          assertions_passed: sendResult.response.assertions?.filter((a) => a.ok).length,
+          assertions_failed: sendResult.response.assertions?.filter((a) => !a.ok).length,
         }
       : null,
   }

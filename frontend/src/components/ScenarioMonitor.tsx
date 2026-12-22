@@ -7,6 +7,7 @@ import type {
   ScenarioFailure, ScenarioLiveStep, ScenarioResult, ScenarioRunStatus,
 } from '../lib/api'
 import type { ScenarioParams } from '../types/testModes'
+import type { Endpoint } from '../types'
 
 interface ScenarioPlan {
   params: ScenarioParams
@@ -18,9 +19,9 @@ interface Props {
   plan: ScenarioPlan | null
   result: ScenarioResult | null
   live: ScenarioRunStatus | null
-  endpoints: Array<{ id: string; name: string; method?: string; targetType?: 'api' | 'web' }>
+  endpoints: Array<{ id: string; name: string; method?: string; targetType?: Endpoint['target_type'] }>
   /** Shown before a run starts, so the chain is visible while it is still idle. */
-  preview?: Array<{ id: string; name: string; method?: string; targetType?: 'api' | 'web' }>
+  preview?: Array<{ id: string; name: string; method?: string; targetType?: Endpoint['target_type'] }>
   onClear: () => void
 }
 

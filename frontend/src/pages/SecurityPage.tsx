@@ -44,14 +44,14 @@ import {
   type SecFinding,
   type SecTask,
 } from '../lib/api'
-import type { EndpointTest, Project } from '../types'
+import type { Endpoint, Project } from '../types'
 
 interface Props {
   onBack: () => void
   defaultTargetUrl?: string
   projects?: Project[]
   currentProjectId?: string
-  currentEndpoints?: EndpointTest[]
+  currentEndpoints?: Endpoint[]
 }
 
 type MainTab = 'audits' | 'findings' | 'proxy'
@@ -1277,7 +1277,7 @@ export function SecurityPage({
                             size="sm"
                             variant="outline"
                             onClick={async () => {
-                              await api.addTest({
+                              await api.createTest({
                                 name: `${selectedExchange.summary.method} ${selectedExchange.summary.host}`,
                                 method: selectedExchange.summary.method as any,
                                 url: selectedExchange.summary.url,

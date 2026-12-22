@@ -7,7 +7,7 @@ import type { Project } from '../types'
 
 function ControlledKVWrapper({ initial = {} }: { initial?: Record<string, string> }) {
   const [data, setData] = useState<Record<string, string>>(initial)
-  return <KVEditor data={data} onChange={setData} placeholderKey="Variable name" placeholderVal="Value" />
+  return <KVEditor data={data} onChange={setData} />
 }
 
 describe('KVEditor bug fixes', () => {
