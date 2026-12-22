@@ -6,6 +6,29 @@ tags and installers published in [GitHub Releases](https://github.com/nannndev/b
 
 ::: v-pre
 
+## [Unreleased]
+
+### Added
+
+- **Active run bar**: While a run is in progress, every screen shows which endpoint is running and in which project, with **Open** and **Stop**. The project list marks the running project and runs that ended while you were elsewhere.
+- **Results panel**: Live monitor, Scenario, and Response are now tabs in a resizable panel under the endpoint list, so results are visible as soon as a run starts.
+- **Run in a chosen project**: `/run`, `/send`, `/scenario/start`, and `/history/groups` accept optional `project_id` and `environment_id`. Without them the active project is used, as before.
+
+### Changed
+
+- Beacon runs one load test or scenario at a time. Starting another explains what is running instead of leaving the first one without a Stop button.
+- The workspace has a single **Run All** button, which uses the selected test mode. The environment selector moved to the project header.
+- The AI agent character now stands in the sidebar. Drag it out to place it anywhere, or drop it back to dock it.
+
+### Fixed
+
+- Switching projects during a run no longer shows the other project's stats, logs, scenario, or response.
+- Run All and folder runs finish against the project they started in instead of failing with "Endpoint not found".
+- Values refreshed by extractors are saved to the project and environment the run started with, even after switching away.
+- Run notifications use the settings of the project that owns the run.
+- Test data loaded in one project is no longer sent with runs in another.
+- Run All in Load mode respects saved endpoint overrides.
+
 ## [0.13.0] - 2026-12-16
 
 ### Added

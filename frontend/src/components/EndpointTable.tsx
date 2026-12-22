@@ -60,7 +60,6 @@ interface Props {
   sendingTestId?: string | null
   onRunFolder?: (folderId: string) => void
   onRunScenario?: (folderId: string) => void
-  onRunAll?: () => void
   onPreviewApis?: () => void
   /** Add a new endpoint directly inside the given folder. */
   onNewInFolder?: (folderId: string) => void
@@ -128,7 +127,6 @@ export function EndpointTable({
   sendingTestId,
   onRunFolder,
   onRunScenario,
-  onRunAll,
   onPreviewApis,
   onNewInFolder,
   onRenameFolder,
@@ -577,12 +575,7 @@ export function EndpointTable({
                       Tip: drag rows to reorder, drop onto a folder to move inside, or use the + on a folder to add an endpoint there.
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                      {onRunAll && (
-                        <Button size="sm" variant="secondary" className="w-full text-xs" onClick={onRunAll} disabled={runDisabled}>
-                          Run All Requests
-                        </Button>
-                      )}
+                    <div className="pt-1">
                       {onPreviewApis && (
                         <Button size="sm" variant="outline" className="w-full text-xs gap-1.5" onClick={onPreviewApis}>
                           <Eye className="h-3.5 w-3.5 text-cyan-500" /> API Docs Preview

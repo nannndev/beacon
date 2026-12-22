@@ -8,6 +8,9 @@ import { AgentDrawer } from './components/AgentDrawer'
 import { AgentTrigger } from './components/agent/AgentTrigger'
 import { EndpointTable } from './components/EndpointTable'
 import { ExecutionControls, ExecSettings, DEFAULT_SETTINGS, settingsToConfig, configToSettings } from './components/ExecutionControls'
+import { ResultsPanel, type ResultsTab } from './components/ResultsPanel'
+import { usePersistentState } from './hooks/usePersistentState'
+import { RunBar } from './components/RunBar'
 import LiveMonitor from './components/LiveMonitor'
 import EndpointEditor from './components/EndpointEditor'
 import { ProjectDialog } from './components/dialogs/ProjectDialog'
@@ -61,7 +64,7 @@ interface SendState {
 }
 
 const toScenarioEndpoint = ({ id, name, method, target_type }: Endpoint): ScenarioEndpoint =>
-  ({ id, name, method, targetType: target_type })
+  ({ id, name, method, targetType: target_type === 'web' ? 'web' : 'api' })
 
 function loadGlobalSettings(): ExecSettings {
   try {
@@ -157,6 +160,11 @@ function App() {
     void verifyBackend()
     return () => { cancelled = true }
   }, [])
+
+  const [resultsTab, setResultsTab] = useState<ResultsTab>('monitor')
+  const [resultsOpen, setResultsOpen] = usePersistentState('beacon.ui.resultsOpen', false)
+  const revealResults = (tab: ResultsTab) => { setResultsTab(tab); setResultsOpen(true) }
+  const [testMode, setTestMode] = useState<TestMode>(() => loadTestModePreferences().selectedMode)
 
   // Execution settings: a global default (persisted) + an active view that may
   // be a per-endpoint override.
@@ -306,14 +314,15 @@ function App() {
   const fetchConfig = async () => { try { setConfig(await api.getConfig()) } catch {} }
 
   // ---- Projects / environments -----------------------------------------
-  const switchProject = async (id: string) => {
-    if (id === currentProjectId) return
+  /** Returns false when the user chose to stay. */
+  const switchProject = async (id: string): Promise<boolean> => {
+    if (id === currentProjectId) return true
     if (Object.values(dirtyTabs).some(Boolean) && !await confirm({
       title: 'Discard unsaved changes?',
       description: 'Some open requests have edits that have not been saved. Switching projects closes every open tab.',
       confirmLabel: 'Discard and switch',
       cancelLabel: 'Stay here',
-    })) return
+    })) return false
     setEditorTabs(emptyTabs)
     setDirtyTabs({})
     setSelectedTestId(null)
@@ -323,6 +332,17 @@ function App() {
     } catch {}
     setCurrentProjectId(id)
     await fetchAll()
+    return true
+  }
+
+  // Jump from anywhere to the results of the run in progress.
+  const openActiveRun = async () => {
+    if (!activeRun) return
+    if (activeRun.projectId !== currentProjectId && !await switchProject(activeRun.projectId)) return
+    appView.openWorkspace()
+    setShowProjectSettings(false)
+    setEditorTabs((state) => ({ ...state, activeKey: null }))
+    revealResults(scenario.activeRun ? 'scenario' : 'monitor')
   }
 
   const switchEnv = async (envId: string) => {
@@ -426,6 +446,7 @@ function App() {
       confirmLabel: 'Start folder run',
       tone: 'action',
     })) return
+    if (!activeRun) revealResults('monitor')
     run.startAll(
       tests.map((ep) => ({
         testId: ep.id,
@@ -456,6 +477,7 @@ function App() {
     const preferences = loadTestModePreferences()
     const configured = preferences.selectedMode === 'scenario'
     const params = (configured ? preferences.paramsByMode.scenario : MODE_DEFAULTS.scenario) as ScenarioParams
+    if (!activeRun) revealResults('scenario')
     await scenario.start(tests.map(toScenarioEndpoint), params, configured ? undefined : { continue_on_error: false })
   }
 
@@ -748,12 +770,14 @@ function App() {
     // Scenario mode on the primary action targets only the selected endpoint.
     // The adjacent "Run project journey" action explicitly chains the project.
     if (payload?.__scenario) {
+      if (!activeRun) revealResults('scenario')
       await scenario.start([toScenarioEndpoint(ep)], payload as unknown as ScenarioParams)
       return
     }
 
     const cfg = settingsToConfig(settings)
     await persistOverride(ep, cfg)
+    if (!activeRun) revealResults('monitor')
     run.start(ep.id, ep.name, cfg, payload)
   }
 
@@ -762,6 +786,7 @@ function App() {
     if (!ep) return
     selectEndpoint(id)
     const cfg = ep.run_config ? ep.run_config : settingsToConfig(globalSettings)
+    if (!activeRun) revealResults('monitor')
     run.start(ep.id, ep.name, cfg)
   }
 
@@ -786,6 +811,7 @@ function App() {
     if (!endpoint || sendingTestId) return
     const { projectId, environmentId } = runOwner
     const target = { endpointId: endpoint.id, endpointName: endpoint.name }
+    revealResults('response')
     setSendState(projectId, { ...target, response: null, loading: true })
     try {
       const response = await api.sendOnce(id, { project_id: projectId, ...(environmentId ? { environment_id: environmentId } : {}) })
@@ -920,9 +946,11 @@ function App() {
       detail: 'Saved endpoint overrides take priority. Other endpoints use the global settings.',
     })) return
     if (mode === 'scenario') {
+      if (!activeRun) revealResults('scenario')
       void scenario.start(tests.map(toScenarioEndpoint), modeParams as ScenarioParams)
       return
     }
+    if (!activeRun) revealResults('monitor')
     run.startAll(
       tests.map((ep) => ({
         testId: ep.id,
@@ -1041,6 +1069,8 @@ function App() {
         onClick={() => setShowAgent(true)}
         status={agentStatus}
         onAnchorChange={setAgentOrigin}
+        layoutKey={`${appView.view}:${sidebarCollapsed}`}
+        quiet={appView.view === 'workspace' && sidebarCollapsed}
         onAction={(action) => agentActionRef.current?.(action)}
       />
       <AgentDrawer
@@ -1056,6 +1086,8 @@ function App() {
     </>
   )
 
+  const runBar = <RunBar run={activeRun} onOpen={() => void openActiveRun()} onStop={() => void stopActiveRun()} />
+
   if (showIntro) {
     return <Onboarding onGetStarted={finishIntro} />
   }
@@ -1066,13 +1098,16 @@ function App() {
 
   if (appView.view === 'history') {
     return (
-      <div className="app-surface animate-fade-in h-screen text-foreground">
+      <div className="app-surface animate-fade-in flex h-screen flex-col text-foreground">
         <WorkspaceTraceBackground />
+        {runBar}
+        <div className="min-h-0 flex-1">
         <HistoryPage
           projectId={currentProjectId}
           initialRunId={appView.runId}
           onBack={appView.openWorkspace}
         />
+        </div>
         {agentOverlay}
       </div>
     )
@@ -1080,9 +1115,12 @@ function App() {
 
   if (appView.view === 'mcp') {
     return (
-      <div className="app-surface animate-fade-in h-screen text-foreground">
+      <div className="app-surface animate-fade-in flex h-screen flex-col text-foreground">
         <WorkspaceTraceBackground />
+        {runBar}
+        <div className="min-h-0 flex-1">
         <McpPage onBack={appView.openWorkspace} />
+        </div>
         {agentOverlay}
       </div>
     )
@@ -1090,9 +1128,12 @@ function App() {
 
   if (appView.view === 'gateway') {
     return (
-      <div className="app-surface animate-fade-in h-screen text-foreground">
+      <div className="app-surface animate-fade-in flex h-screen flex-col text-foreground">
         <WorkspaceTraceBackground />
+        {runBar}
+        <div className="min-h-0 flex-1">
         <GatewayPage onBack={appView.openWorkspace} onCreateTestRequest={createGatewayTestRequest} />
+        </div>
         {agentOverlay}
       </div>
     )
@@ -1100,8 +1141,10 @@ function App() {
 
   if (appView.view === 'security') {
     return (
-      <div className="app-surface animate-fade-in h-screen text-foreground">
+      <div className="app-surface animate-fade-in flex h-screen flex-col text-foreground">
         <WorkspaceTraceBackground />
+        {runBar}
+        <div className="min-h-0 flex-1">
         <SecurityPage
           onBack={appView.openWorkspace}
           defaultTargetUrl={config.base_url || ''}
@@ -1109,6 +1152,7 @@ function App() {
           currentProjectId={currentProjectId}
           currentEndpoints={config.tests || []}
         />
+        </div>
         {agentOverlay}
       </div>
     )
@@ -1116,37 +1160,39 @@ function App() {
 
   if (appView.view === 'cli') {
     return (
-      <div className="app-surface animate-fade-in h-screen text-foreground">
+      <div className="app-surface animate-fade-in flex h-screen flex-col text-foreground">
         <WorkspaceTraceBackground />
+        {runBar}
+        <div className="min-h-0 flex-1">
         <CliPage onBack={appView.openWorkspace} />
+        </div>
         {agentOverlay}
       </div>
     )
   }
 
   return (
-    <div className="app-surface flex h-screen text-foreground">
+    <div className="app-surface flex h-screen flex-col text-foreground">
       <WorkspaceTraceBackground />
+      {runBar}
+      <div className="flex min-h-0 flex-1">
       <Sidebar
         projects={projects}
         currentProjectId={currentProjectId}
-        currentProject={currentProject}
         config={config}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => { localStorage.setItem('sidebar_collapsed', String(!c)); return !c })}
-        onSwitchProject={switchProject}
+        onSwitchProject={(id) => void switchProject(id)}
+        runningProjectId={activeRun?.projectId ?? null}
+        unseenOutcomes={unseenOutcomes}
         onReorderProjects={(projectIds) => void reorderProjects(projectIds)}
         onNewProject={() => setShowProjectDialog(true)}
         onJoinProject={() => setShowJoinProjectDialog(true)}
         onAddSampleProject={addSampleProject}
         sampleProjectExists={hasJsonPlaceholderSample(projects)}
         sampleProjectBusy={sampleProjectBusy}
-        onSwitchEnv={switchEnv}
-        onManageEnv={() => setShowEnvDialog(true)}
         onGlobalVars={() => setShowGlobalDialog(true)}
         onNewEndpoint={openNewEditor}
-        onRunAll={() => runAll()}
-        runAllDisabled={Boolean(activeRun)}
         onOpenMcp={() => appView.openMcp()}
         onOpenCli={() => appView.openCli()}
         onOpenGateway={() => appView.openGateway()}
@@ -1161,6 +1207,7 @@ function App() {
           baseUrl={config.base_url}
           sharingStatus={sharingStatus}
           onProjectSettings={() => setShowProjectSettings(true)}
+          onSwitchEnv={(id) => void switchEnv(id)}
           onManageEnv={() => setShowEnvDialog(true)}
           onOpenAgent={() => setShowAgent(true)}
           onOpenSettings={() => setShowSettings(true)}
@@ -1225,18 +1272,9 @@ function App() {
                 selectedTargetType={selectedTargetType}
                 scenarioBusy={scenarioBusy}
                 blockedReason={runBlockedReason}
+                onModeChange={setTestMode}
                 testData={testData}
                 onTestDataChange={setTestData}
-              />
-
-              <ScenarioMonitor
-                busy={scenario.busy}
-                plan={scenario.plan}
-                result={scenario.result}
-                live={scenario.live}
-                endpoints={scenario.endpoints}
-                preview={effectiveTests.map((test) => ({ id: test.id, name: test.name, method: test.method, targetType: test.target_type === 'web' ? 'web' as const : 'api' as const }))}
-                onClear={scenario.clear}
               />
 
               <EndpointTable
@@ -1258,7 +1296,6 @@ function App() {
                 sendingTestId={sendingTestId}
                 onRunFolder={runFolder}
                 onRunScenario={runFolderAsScenario}
-                onRunAll={() => runAll()}
                 onNewInFolder={(fid) => openNewEditor(fid)}
                 onRenameFolder={renameFolder}
                 onDuplicateFolder={duplicateFolderAction}
@@ -1266,38 +1303,79 @@ function App() {
                 onReorder={saveItems}
                 onPreviewApis={() => openExportDialog('html')}
               />
-
-              {sendResult && (
-                <SendResponsePanel
-                  endpointName={sendResult.endpointName}
-                  response={sendResult.response}
-                  loading={sendingTestId !== null}
-                  extractors={(effectiveTests.find((test) => test.id === sendResult.endpointId)
-                    || (config.tests as Endpoint[]).find((test) => test.id === sendResult.endpointId))?.extractors}
-                  onExtract={captureSendVariable}
-                  onSetAsExample={captureSendExample}
-                  onGenerateAssertions={captureSendAssertions}
-                  onClose={() => setSendState(currentProjectId, null)}
-                />
-              )}
-
-              <LiveMonitor
-                key={currentProjectId}
-                chartPoints={run.chartPoints}
-                logs={run.logs}
-                responses={run.responses}
-                stats={run.stats}
-                status={run.status}
-                maxRequests={run.runQueue ? run.totalMaxRequests : run.maxRequests}
-                runQueue={run.runQueue}
-                runningName={run.runningName}
-                onStop={run.stop}
-                onClear={run.clear}
-                onViewHistory={run.lastHistoryId ? () => appView.openHistory(run.lastHistoryId) : undefined}
-              />
             </>
           )}
         </div>
+        {!showProjectSettings && !showEditor && (
+          <ResultsPanel
+            active={resultsTab}
+            onActiveChange={setResultsTab}
+            open={resultsOpen}
+            onOpenChange={setResultsOpen}
+            tabs={[
+              {
+                id: 'monitor',
+                label: 'Live monitor',
+                busy: run.status === 'running',
+                content: (
+                  <LiveMonitor
+                    key={currentProjectId}
+                    chartPoints={run.chartPoints}
+                    logs={run.logs}
+                    responses={run.responses}
+                    stats={run.stats}
+                    status={run.status}
+                    maxRequests={run.runQueue ? run.totalMaxRequests : run.maxRequests}
+                    runQueue={run.runQueue}
+                    runningName={run.runningName}
+                    onClear={run.clear}
+                    onViewHistory={run.lastHistoryId ? () => appView.openHistory(run.lastHistoryId) : undefined}
+                  />
+                ),
+              },
+              {
+                id: 'scenario',
+                label: 'Scenario',
+                busy: scenario.busy,
+                content: scenario.plan || scenario.result || (testMode === 'scenario' && effectiveTests.length > 1) ? (
+                  <ScenarioMonitor
+                    busy={scenario.busy}
+                    plan={scenario.plan}
+                    result={scenario.result}
+                    live={scenario.live}
+                    endpoints={scenario.endpoints}
+                    preview={testMode !== 'scenario' ? [] : effectiveTests.map((test) => ({ id: test.id, name: test.name, method: test.method, targetType: test.target_type === 'web' ? 'web' as const : 'api' as const }))}
+                    onClear={scenario.clear}
+                  />
+                ) : (
+                  <p className="grid h-full place-items-center p-6 text-center text-xs text-muted-foreground">Run a scenario to see each step here.</p>
+                ),
+              },
+              {
+                id: 'response',
+                label: 'Response',
+                busy: sendingTestId !== null,
+                content: sendResult ? (
+                  <SendResponsePanel
+                    endpointName={sendResult.endpointName}
+                    response={sendResult.response}
+                    loading={sendingTestId !== null}
+                    extractors={(effectiveTests.find((test) => test.id === sendResult.endpointId)
+                      || (config.tests as Endpoint[]).find((test) => test.id === sendResult.endpointId))?.extractors}
+                    onExtract={captureSendVariable}
+                    onSetAsExample={captureSendExample}
+                    onGenerateAssertions={captureSendAssertions}
+                    onClose={() => setSendState(currentProjectId, null)}
+                  />
+                ) : (
+                  <p className="grid h-full place-items-center p-6 text-center text-xs text-muted-foreground">Send a request to inspect its response here.</p>
+                ),
+              },
+            ]}
+          />
+        )}
+      </div>
+
       </div>
 
       {/* Dialogs */}

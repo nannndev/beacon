@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { VirtualList } from './VirtualList'
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
+import { Card, CardContent, CardHeader } from './ui/card'
 import { Button } from './ui/button'
 import { Badge } from './ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs'
@@ -48,7 +48,6 @@ interface Props {
   runQueue?: RunQueueProgress | null
   runningName?: string
   chartPoints: ChartPoint[]
-  onStop: () => void
   onClear: () => void
   onViewHistory?: () => void
 }
@@ -60,7 +59,7 @@ const statusBadge: Record<RunStatus, { label: string; className: string }> = {
   stopped:  { label: 'Stopped',   className: 'bg-yellow-500/15 text-yellow-600 dark:text-yellow-400' },
 }
 
-export default function LiveMonitor({ logs, responses, chartPoints, stats, status, maxRequests, runQueue, runningName, onStop, onClear, onViewHistory }: Props) {
+export default function LiveMonitor({ logs, responses, chartPoints, stats, status, maxRequests, runQueue, runningName, onClear, onViewHistory }: Props) {
   const logRef = useRef<HTMLDivElement>(null)
   const responsesListRef = useRef<HTMLDivElement>(null)
   const exportRef = useRef<HTMLDivElement>(null)
@@ -160,10 +159,9 @@ export default function LiveMonitor({ logs, responses, chartPoints, stats, statu
   const canExport = responses.length > 0 || logs.length > 0
 
   return (
-    <Card>
+    <Card className="rounded-none border-0 bg-transparent shadow-none">
       <CardHeader className="flex flex-row items-center justify-between py-2.5 px-4">
         <div className="flex items-center gap-3">
-          <CardTitle className="text-sm">Live Monitor</CardTitle>
           <Badge className={badge.className}>{badge.label}</Badge>
           {runningName && status === 'running' && (
             <span className="text-xs text-muted-foreground truncate max-w-[260px]">
@@ -172,10 +170,6 @@ export default function LiveMonitor({ logs, responses, chartPoints, stats, statu
           )}
         </div>
         <div className="flex items-center gap-2">
-          {status === 'running' && (
-            <Button variant="destructive" size="sm" onClick={onStop}>Stop</Button>
-          )}
-
           {/* Export dropdown */}
           <div ref={exportRef} className="relative">
             <Button

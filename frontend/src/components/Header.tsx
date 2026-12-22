@@ -1,4 +1,5 @@
 import { Button } from './ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { ThemeToggle } from './ThemeToggle'
 import {
   Settings,
@@ -17,6 +18,7 @@ interface Props {
   baseUrl?: string
   sharingStatus?: SharingStatus | null
   onProjectSettings: () => void
+  onSwitchEnv?: (envId: string) => void
   onManageEnv?: () => void
   onOpenPalette?: () => void
   onOpenAgent?: () => void
@@ -28,6 +30,7 @@ export function Header({
   baseUrl,
   sharingStatus,
   onProjectSettings,
+  onSwitchEnv,
   onManageEnv,
   onOpenPalette,
   onOpenAgent,
@@ -63,25 +66,35 @@ export function Header({
           </div>
           <div className="flex flex-wrap items-center gap-2 mt-0.5">
             {onManageEnv && currentProject ? (
-              <button
-                type="button"
-                onClick={onManageEnv}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-cyan-500/40 hover:text-foreground"
-                title="Manage environments & variables"
-              >
-                <Database className="h-3 w-3 text-emerald-500" />
-                <span className="font-medium text-foreground">{activeEnv?.name || 'No Env'}</span>
-                {(baseUrl || activeEnv?.base_url) && (
-                  <span className="hidden lg:inline font-mono text-[10px] text-muted-foreground truncate max-w-[200px]">
-                    · {baseUrl || activeEnv?.base_url}
+              <div className="flex items-center gap-1.5">
+                <Select value={activeEnv?.id || ''} onValueChange={(id) => { if (id) onSwitchEnv?.(id) }}>
+                  <SelectTrigger className="h-7 w-auto min-w-[110px] gap-1.5 px-2 text-[11px]" aria-label="Environment">
+                    <Database className="h-3 w-3 text-emerald-500" />
+                    <SelectValue placeholder="No environment" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(currentProject.environments || []).map((env) => (
+                      <SelectItem key={env.id} value={env.id}>{env.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <button
+                  type="button"
+                  onClick={onManageEnv}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border/80 bg-muted/40 px-2 text-[11px] text-muted-foreground transition-colors hover:border-cyan-500/40 hover:text-foreground"
+                  title="Manage environments & variables"
+                  aria-label="Manage environments and variables"
+                >
+                  <span className="max-w-[260px] truncate font-mono text-[10px]">
+                    {baseUrl || activeEnv?.base_url || 'Set base URL'}
                   </span>
-                )}
-                {varCount > 0 && (
-                  <span className="rounded bg-cyan-500/10 px-1 font-mono text-[9px] text-cyan-600 dark:text-cyan-400">
-                    {varCount} {varCount === 1 ? 'var' : 'vars'}
-                  </span>
-                )}
-              </button>
+                  {varCount > 0 && (
+                    <span className="shrink-0 rounded bg-cyan-500/10 px-1 font-mono text-[9px] text-cyan-600 dark:text-cyan-400">
+                      {varCount} {varCount === 1 ? 'var' : 'vars'}
+                    </span>
+                  )}
+                </button>
+              </div>
             ) : (
               <p className="text-xs text-muted-foreground">
                 {currentProject?.name || 'No project selected'} / illuminate every API call

@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { api } from '../lib/api'
 import type { RunLock, RunOwner } from '../lib/runSession'
 import { useRun } from './useRun'
@@ -40,8 +40,8 @@ function setup() {
 }
 
 describe('run ownership', () => {
-  let startRun: ReturnType<typeof vi.spyOn>
-  let stopRun: ReturnType<typeof vi.spyOn>
+  let startRun: MockInstance<typeof api.startRun>
+  let stopRun: MockInstance<typeof api.stopRun>
 
   beforeEach(() => {
     vi.useFakeTimers()
