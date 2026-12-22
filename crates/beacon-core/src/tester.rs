@@ -188,7 +188,7 @@ impl APITester {
         }
         self.apply_auth_headers(&mut resolved_headers);
         if !resolved_headers.keys().any(|k| k.eq_ignore_ascii_case("cookie")) {
-            if let Some(cookie) = crate::cookies::header_for(&target_url) {
+            if let Some(cookie) = crate::cookies::header_for(&self.config.cookie_scope, &target_url) {
                 resolved_headers.insert("Cookie".into(), cookie);
             }
         }
@@ -246,7 +246,7 @@ impl APITester {
                     is_rate_limited,
                     retry_after,
                 );
-                crate::cookies::remember(&target_url, &http_res.set_cookies);
+                crate::cookies::remember(&self.config.cookie_scope, &target_url, &http_res.set_cookies);
                 if !self.test.post_request_script.trim().is_empty() {
                     let response = serde_json::json!({
                         "status": http_res.status,

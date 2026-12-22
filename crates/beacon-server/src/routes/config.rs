@@ -18,7 +18,8 @@ pub async fn save_config(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let mut store = state.store.write();
     match serde_json::from_value::<TestConfig>(payload) {
-        Ok(new_config) => {
+        Ok(mut new_config) => {
+            new_config.cookie_scope = std::mem::take(&mut store.current_config.cookie_scope);
             store.current_config = new_config;
             if let Err(e) = store.save() {
                 return Err((

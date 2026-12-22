@@ -389,7 +389,7 @@ pub async fn execute(state: AppState, scope: RunScope, data: Value, stop: Arc<At
     let internal_stop = Arc::new(AtomicBool::new(false));
     let stopped_early = Arc::new(AtomicBool::new(false));
     let by_id = Arc::new(by_id);
-    let snapshot = (base_config.base_url.clone(), base_config.snapshot_variables(), base_config.tests.clone());
+    let snapshot = (base_config.base_url.clone(), base_config.snapshot_variables(), base_config.tests.clone(), base_config.cookie_scope.clone());
     let pool = Arc::new(tokio::sync::Semaphore::new(s.virtual_users.min(64)));
     let mut handles = Vec::new();
     for user in 0..s.virtual_users {
@@ -403,7 +403,8 @@ pub async fn execute(state: AppState, scope: RunScope, data: Value, stop: Arc<At
             }
             let _permit = pool.acquire().await;
             live.active_users(1);
-            let config = TestConfig::new(snapshot.0, snapshot.1, snapshot.2);
+            let mut config = TestConfig::new(snapshot.0, snapshot.1, snapshot.2);
+            config.cookie_scope = snapshot.3;
             for iteration in 0..s.iterations {
                 if halted() {
                     break;

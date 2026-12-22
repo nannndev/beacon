@@ -214,7 +214,9 @@ impl Store {
             }
         }
 
-        TestConfig::new(base_url, effective_vars, parsed_tests)
+        let mut config = TestConfig::new(base_url, effective_vars, parsed_tests);
+        config.cookie_scope = proj.id.clone();
+        config
     }
 
     fn flatten_items(nodes: &[Value], project_auth: Option<&Value>, out: &mut Vec<Value>) {

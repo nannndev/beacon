@@ -12,24 +12,29 @@ const cfg = { concurrency: 1, max_requests: 10, delay: 0, use_min_delay: false }
 
 class FakeSocket {
   static last: FakeSocket
+  static byRun: Record<string, FakeSocket> = {}
   onopen?: () => void
   onmessage?: (ev: { data: string }) => void
   onclose?: () => void
-  constructor() { FakeSocket.last = this; queueMicrotask(() => this.onopen?.()) }
+  constructor(url: string) {
+    FakeSocket.last = this
+    FakeSocket.byRun[new URL(url).searchParams.get('run_id')!] = this
+     queueMicrotask(() => this.onopen?.())
+  }
   close() { this.onclose?.() }
   send(msg: unknown) { this.onmessage?.({ data: JSON.stringify(msg) }) }
 }
 
 const stats = (attempts: number) => ({ attempts, success: attempts, rate_limited: 0, errors: 0, elapsed_s: attempts, latency_ms: { avg: 5, min: 5, max: 5, last: 5 } })
 const emit = async (run_id: string, attempts: number) => {
-  await act(async () => { FakeSocket.last.send({ type: 'stats', run_id, stats: stats(attempts) }); await vi.advanceTimersByTimeAsync(200) })
+  await act(async () => { FakeSocket.byRun[run_id].send({ type: 'stats', run_id, stats: stats(attempts) }); await vi.advanceTimersByTimeAsync(200) })
 }
 const end = async (run_id: string) => {
-  await act(async () => { FakeSocket.last.send({ type: 'log', run_id, message: 'run_finished' }); await vi.advanceTimersByTimeAsync(200) })
+  await act(async () => { FakeSocket.byRun[run_id].send({ type: 'log', run_id, message: 'run_finished' }); await vi.advanceTimersByTimeAsync(200) })
 }
 
 function setup() {
-  const lock: RunLock = { current: null }
+  const lock: RunLock = new Map()
   const onFinished = vi.fn()
   const hook = renderHook(({ owner }) => ({
     run: useRun(owner, lock, onFinished),
@@ -65,7 +70,7 @@ describe('run ownership', () => {
     expect(t.run.status).toBe('idle')
     expect(t.run.stats.attempts).toBe(0)
     expect(t.run.logs).toEqual([])
-    expect(t.run.activeRun).toMatchObject({ projectId: 'a', projectName: 'Alpha', name: 'Login', done: 3, total: 10 })
+    expect(t.run.activeRuns[0]).toMatchObject({ projectId: 'a', projectName: 'Alpha', name: 'Login', done: 3, total: 10 })
 
     await emit('r1', 7)
     t.hook.rerender({ owner: A })
@@ -76,7 +81,7 @@ describe('run ownership', () => {
     t.hook.rerender({ owner: B })
     await end('r1')
     expect(t.onFinished).toHaveBeenCalledWith('a', 'finished')
-    expect(t.run.activeRun).toBeNull()
+    expect(t.run.activeRuns).toEqual([])
     expect(t.run.status).toBe('idle')
     t.hook.rerender({ owner: A })
     expect(t.run.status).toBe('finished')
@@ -103,10 +108,9 @@ describe('run ownership', () => {
     expect(t.run.stats.attempts).toBe(14)
   })
 
-  it('refuses a second run or scenario, and Stop reaches the only active run', async () => {
+  it('refuses a second run or scenario in the same project', async () => {
     const t = setup()
     await t.flush(() => t.run.start('login', 'Login', cfg))
-    t.hook.rerender({ owner: B })
     await t.flush(() => t.run.start('other', 'Other', cfg))
     await t.flush(() => t.run.startAll([{ testId: 'x', name: 'X', cfg }, { testId: 'y', name: 'Y', cfg }]))
     const startScenario = vi.spyOn(api, 'startScenario')
@@ -114,12 +118,64 @@ describe('run ownership', () => {
     expect(startRun).toHaveBeenCalledTimes(1)
     expect(startScenario).not.toHaveBeenCalled()
 
-    await t.flush(() => t.run.stop())
+    await t.flush(() => t.run.stop('a'))
     expect(stopRun).toHaveBeenCalledWith('r1')
-    expect(t.lock.current).not.toBeNull() // still draining
+    expect(t.lock.has('a')).toBe(true) // still draining
     await end('r1')
-    expect(t.lock.current).toBeNull()
+    expect(t.lock.size).toBe(0)
     expect(t.onFinished).toHaveBeenCalledWith('a', 'stopped')
+  })
+
+  it('runs projects in parallel, each with its own results and Stop', async () => {
+    const t = setup()
+    await t.flush(() => t.run.startAll([{ testId: 'one', name: 'One', cfg }, { testId: 'two', name: 'Two', cfg }]))
+    t.hook.rerender({ owner: B })
+    await t.flush(() => t.run.start('health', 'Health', cfg))
+    expect(t.run.activeRuns.map((r) => r.projectId)).toEqual(['a', 'b'])
+
+    await emit('r1', 10)
+    await emit('r2', 4)
+    expect(t.run.stats.attempts).toBe(4)
+
+    // A's queue moves on while B is on screen, without touching B.
+    await end('r1')
+    expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ test_id: 'two', project_id: 'a' }))
+    await emit('r3', 3)
+    expect(t.run).toMatchObject({ status: 'running', runningName: 'Health' })
+    expect(t.run.stats.attempts).toBe(4)
+
+    await t.flush(() => t.run.stop('b'))
+    expect(stopRun).toHaveBeenCalledTimes(1)
+    expect(stopRun).toHaveBeenCalledWith('r2')
+    await end('r2')
+    expect(t.onFinished).toHaveBeenCalledWith('b', 'stopped')
+    expect(t.run.activeRuns).toMatchObject([{ projectId: 'a', name: 'Two', done: 13 }])
+
+    await end('r3')
+    expect(t.onFinished).toHaveBeenLastCalledWith('a', 'finished')
+    expect(t.lock.size).toBe(0)
+  })
+
+  it('runs a scenario in one project next to a load run in another', async () => {
+    const t = setup()
+    vi.spyOn(api, 'startScenario').mockResolvedValue({ run_id: 's1', mode: 'scenario' })
+    await t.flush(() => t.run.start('login', 'Login', cfg))
+    t.hook.rerender({ owner: B })
+    await t.flush(() => t.scenario.start([{ id: 'x', name: 'X' }], MODE_DEFAULTS.scenario as ScenarioParams))
+    expect(t.scenario.busy).toBe(true)
+    await t.flush(() => t.scenario.stop('b'))
+    expect(stopRun.mock.calls).toEqual([['s1']])
+    expect(t.run.activeRuns).toHaveLength(1)
+    expect(t.scenario.activeRuns).toMatchObject([{ projectId: 'b', stopping: true }])
+  })
+
+  it('does not repeat output of a queued step while polling', async () => {
+    const t = setup()
+    await t.flush(() => t.run.startAll([{ testId: 'one', name: 'One', cfg }, { testId: 'two', name: 'Two', cfg }]))
+    vi.mocked(api.getStatus).mockResolvedValue({ status: 'running', logs: ['GET /one'], responses: [{ status: 200 }] } as any)
+    await act(async () => { FakeSocket.last.close(); await vi.advanceTimersByTimeAsync(3100) })
+    expect(t.run.logs.filter((line) => line === 'GET /one')).toHaveLength(1)
+    expect(t.run.responses).toHaveLength(1)
   })
 
   it('stops a run whose start request was still in flight', async () => {
@@ -127,11 +183,11 @@ describe('run ownership', () => {
     let resolve!: (v: any) => void
     startRun.mockImplementationOnce(() => new Promise((r) => { resolve = r }))
     await t.flush(() => t.run.start('login', 'Login', cfg))
-    await t.flush(() => t.run.stop())
+    await t.flush(() => t.run.stop('a'))
     await t.flush(() => resolve({ run_id: 'late', mode: 'load', history_id: null }))
     expect(stopRun).toHaveBeenCalledWith('late')
     expect(t.run.status).toBe('stopped')
-    expect(t.lock.current).toBeNull()
+    expect(t.lock.size).toBe(0)
   })
 
   it('frees the run slot when the backend has lost the run', async () => {
@@ -139,7 +195,7 @@ describe('run ownership', () => {
     await t.flush(() => t.run.start('login', 'Login', cfg))
     vi.mocked(api.getStatus).mockRejectedValue(new Error('Run not found'))
     await act(async () => { FakeSocket.last.close(); await vi.advanceTimersByTimeAsync(1100) })
-    expect(t.lock.current).toBeNull()
+    expect(t.lock.size).toBe(0)
   })
 
   it('keeps scenario results with their project', async () => {
@@ -149,7 +205,7 @@ describe('run ownership', () => {
     expect(api.startScenario).toHaveBeenCalledWith(['x', 'y'], expect.objectContaining({ project_id: 'a', environment_id: 'env-a' }))
     t.hook.rerender({ owner: B })
     expect(t.scenario.busy).toBe(false)
-    expect(t.scenario.activeRun).toMatchObject({ projectId: 'a', name: 'Scenario · 2 steps' })
+    expect(t.scenario.activeRuns[0]).toMatchObject({ projectId: 'a', name: 'Scenario · 2 steps' })
     vi.mocked(api.getStatus).mockResolvedValue({ status: 'finished', result: { passed: true, steps: [] } as any })
     await act(async () => { await vi.advanceTimersByTimeAsync(600) })
     expect(t.scenario.result).toBeNull()

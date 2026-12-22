@@ -1,6 +1,10 @@
 //! Process-wide cookie jar. A `Set-Cookie` on one response is sent on the next
 //! request to the same host, unless that request already sets its own `Cookie` header.
 //!
+//! Cookies belong to a scope (the project id in the server), so projects that test the
+//! same host at the same time keep separate sessions. The empty scope holds cookies saved
+//! before scopes existed; every scope can use one until it receives its own.
+//!
 //! shortcut: path defaults to `/` when the cookie omits Path, so a cookie set on
 //! `/login` is also sent to `/users`. Upgrade to RFC path-default if that leaks
 //! a cookie onto a sibling path the user did not expect.
@@ -10,6 +14,7 @@ use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 struct StoredCookie {
+    scope: String,
     name: String,
     value: String,
     domain: String,
@@ -33,6 +38,7 @@ pub fn set_store_path(path: std::path::PathBuf) {
             for row in rows {
                 let Some(name) = row.get("name").and_then(|v| v.as_str()) else { continue };
                 jar.push(StoredCookie {
+                    scope: row.get("scope").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                     name: name.to_string(),
                     value: row.get("value").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                     domain: row.get("domain").and_then(|v| v.as_str()).unwrap_or("").to_string(),
@@ -54,6 +60,7 @@ fn persist() {
         .filter(|c| c.expires_unix.is_none_or(|t| t > now_unix()))
         .map(|c| {
             serde_json::json!({
+                "scope": c.scope,
                 "name": c.name,
                 "value": c.value,
                 "domain": c.domain,
@@ -87,7 +94,7 @@ fn parts_of(url: &str) -> Option<UrlParts> {
     Some(UrlParts { https, host })
 }
 
-fn parse_set_cookie(header: &str, host: &str) -> Option<StoredCookie> {
+fn parse_set_cookie(scope: &str, header: &str, host: &str) -> Option<StoredCookie> {
     let mut pieces = header.split(';');
     let pair = pieces.next()?.trim();
     let (name, value) = pair.split_once('=')?;
@@ -113,6 +120,7 @@ fn parse_set_cookie(header: &str, host: &str) -> Option<StoredCookie> {
     }
     let expires_unix = max_age.map(|age| now_unix() + age);
     Some(StoredCookie {
+        scope: scope.to_string(),
         name: name.to_string(),
         value: value.trim().to_string(),
         domain,
@@ -131,16 +139,17 @@ fn host_matches(cookie: &StoredCookie, host: &str) -> bool {
 }
 
 /// Remember every `Set-Cookie` from a response to `url`.
-pub fn remember(url: &str, set_cookies: &[String]) {
+pub fn remember(scope: &str, url: &str, set_cookies: &[String]) {
     let Some(parts) = parts_of(url) else { return };
     let mut jar = JAR.lock();
     for header in set_cookies {
-        let Some(cookie) = parse_set_cookie(header, &parts.host) else { continue };
+        let Some(cookie) = parse_set_cookie(scope, header, &parts.host) else { continue };
         if cookie.expires_unix.is_some_and(|t| t <= now_unix()) || cookie.value.is_empty() {
-            jar.retain(|c| !(c.name == cookie.name && c.domain == cookie.domain));
+            // Also forget an unscoped cookie, or it would bring the ended session back.
+            jar.retain(|c| !(c.name == cookie.name && c.domain == cookie.domain && (c.scope == scope || c.scope.is_empty())));
             continue;
         }
-        if let Some(existing) = jar.iter_mut().find(|c| c.name == cookie.name && c.domain == cookie.domain) {
+        if let Some(existing) = jar.iter_mut().find(|c| c.scope == scope && c.name == cookie.name && c.domain == cookie.domain) {
             *existing = cookie;
         } else {
             jar.push(cookie);
@@ -152,15 +161,20 @@ pub fn remember(url: &str, set_cookies: &[String]) {
 }
 
 /// `Cookie` header for `url`, or `None` when the jar has nothing for that host.
-pub fn header_for(url: &str) -> Option<String> {
+pub fn header_for(scope: &str, url: &str) -> Option<String> {
     let parts = parts_of(url)?;
     let now = now_unix();
     let jar = JAR.lock();
-    let pairs: Vec<String> = jar
+    let usable: Vec<&StoredCookie> = jar
         .iter()
+        .filter(|c| c.scope == scope || c.scope.is_empty())
         .filter(|c| c.expires_unix.is_none_or(|t| t > now))
         .filter(|c| !c.secure || parts.https)
         .filter(|c| host_matches(c, &parts.host))
+        .collect();
+    let pairs: Vec<String> = usable
+        .iter()
+        .filter(|c| c.scope == scope || !usable.iter().any(|own| own.scope == scope && own.name == c.name))
         .map(|c| format!("{}={}", c.name, c.value))
         .collect();
     if pairs.is_empty() {
@@ -176,16 +190,32 @@ mod tests {
 
     #[test]
     fn a_set_cookie_is_sent_on_the_next_request_to_that_host() {
-        remember("https://jar-a.example/login", &["session=abc; Path=/; HttpOnly".into()]);
-        let header = header_for("https://jar-a.example/users").unwrap();
+        remember("", "https://jar-a.example/login", &["session=abc; Path=/; HttpOnly".into()]);
+        let header = header_for("", "https://jar-a.example/users").unwrap();
         assert!(header.contains("session=abc"), "{header}");
-        assert!(header_for("https://jar-b.example/users").is_none());
+        assert!(header_for("", "https://jar-b.example/users").is_none());
     }
 
     #[test]
     fn an_expired_max_age_drops_the_cookie() {
-        remember("https://jar-c.example/login", &["gone=1; Max-Age=0".into()]);
-        let header = header_for("https://jar-c.example/login").unwrap_or_default();
+        remember("", "https://jar-c.example/login", &["gone=1; Max-Age=0".into()]);
+        let header = header_for("", "https://jar-c.example/login").unwrap_or_default();
         assert!(!header.contains("gone=1"), "{header}");
+    }
+
+    #[test]
+    fn projects_keep_separate_sessions_on_the_same_host() {
+        let url = "https://jar-d.example/me";
+        remember("", url, &["session=old".into()]);
+        remember("a", url, &["session=alice".into()]);
+        assert_eq!(header_for("a", url).unwrap(), "session=alice");
+        assert_eq!(header_for("b", url).unwrap(), "session=old");
+        remember("b", url, &["session=bob".into()]);
+        assert_eq!(header_for("a", url).unwrap(), "session=alice");
+        assert_eq!(header_for("b", url).unwrap(), "session=bob");
+
+        remember("a", url, &["session=; Max-Age=0".into()]);
+        assert!(header_for("a", url).is_none());
+        assert_eq!(header_for("b", url).unwrap(), "session=bob");
     }
 }

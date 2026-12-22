@@ -182,6 +182,8 @@ pub struct TestConfig {
     pub base_url: String,
     pub variables: Arc<RwLock<HashMap<String, String>>>,
     pub tests: Vec<EndpointTest>,
+    /// Owner of the cookies sent and received with this config (a project id). Runtime only.
+    pub cookie_scope: String,
 }
 
 impl Serialize for TestConfig {
@@ -232,6 +234,7 @@ impl TestConfig {
             base_url,
             variables: Arc::new(RwLock::new(variables)),
             tests,
+            cookie_scope: String::new(),
         }
     }
 

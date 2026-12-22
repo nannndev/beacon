@@ -10,13 +10,16 @@ tags and installers published in [GitHub Releases](https://github.com/nannndev/b
 
 ### Added
 
-- **Active run bar**: While a run is in progress, every screen shows which endpoint is running and in which project, with **Open** and **Stop**. The project list marks the running project and runs that ended while you were elsewhere.
+- **Parallel runs across projects**: Each project can have its own load test or scenario in progress at the same time, with separate results and **Stop**.
+- **Runs in the project list**: The sidebar marks every project with a run in progress. Hover over it to see the endpoint, progress, and errors, view its results, or stop it. Projects whose run ended while you were elsewhere are marked too.
 - **Results panel**: Live monitor, Scenario, and Response are now tabs in a resizable panel under the endpoint list, so results are visible as soon as a run starts.
 - **Run in a chosen project**: `/run`, `/send`, `/scenario/start`, and `/history/groups` accept optional `project_id` and `environment_id`. Without them the active project is used, as before.
 
 ### Changed
 
-- Beacon runs one load test or scenario at a time. Starting another explains what is running instead of leaving the first one without a Stop button.
+- A project runs one load test or scenario at a time. Starting another there explains what is running instead of leaving the first one without a Stop button.
+- Cookies are kept per project instead of shared by every project that uses the same host. Cookies saved by earlier versions stay available to all projects until a project receives its own.
+- `/ws` accepts an optional `run_id` to receive the events of one run only.
 - The workspace has a single **Run All** button, which uses the selected test mode. The environment selector moved to the project header.
 - The AI agent character now stands in the sidebar. Drag it out to place it anywhere, or drop it back to dock it.
 

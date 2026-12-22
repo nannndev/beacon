@@ -62,12 +62,13 @@ export function getBase(): Promise<string> {
   return basePromise
 }
 
-/** WebSocket URL for the live run stream, mirroring the resolved backend base. */
-export async function getWsUrl(): Promise<string> {
+/** WebSocket URL for the live events of one run, mirroring the resolved backend base. */
+export async function getWsUrl(runId: string): Promise<string> {
   const base = await getBase()
-  if (base) return base.replace(/^http/, 'ws') + '/ws'
+  const path = `/ws?run_id=${encodeURIComponent(runId)}`
+  if (base) return base.replace(/^http/, 'ws') + path
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-  return `${proto}://${location.host}/ws`
+  return `${proto}://${location.host}${path}`
 }
 
 async function req<T = any>(url: string, init?: RequestInit): Promise<T> {
