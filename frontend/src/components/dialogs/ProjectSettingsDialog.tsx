@@ -882,7 +882,7 @@ export function ProjectSettingsPage({ onBack, project, sharingStatus, sharingSta
                 </Button>
               ) : (
                 <span className="rounded-md border border-blue-500/25 bg-blue-500/10 px-2.5 py-1.5 font-mono text-[10px] font-semibold uppercase text-blue-600 dark:text-blue-400">
-                  {sharingStatus.member?.role}
+                  {sharingStatus?.member?.role}
                 </span>
               )}
             </div>
@@ -976,7 +976,7 @@ export function ProjectSettingsPage({ onBack, project, sharingStatus, sharingSta
                   </div>
                 ) : null}
 
-                {isMember && ['host_offline', 'access_expired'].includes(sharingStatus.member?.connection_state || '') ? (
+                {sharingStatus.member && ['host_offline', 'access_expired'].includes(sharingStatus.member.connection_state || '') ? (
                   <div className="border-t border-amber-500/25 bg-amber-500/[0.06] p-4">
                     <div className="flex items-start gap-3">
                       <div className="mt-0.5 rounded-md bg-amber-500/10 p-2 text-amber-500"><AlertTriangle className="h-4 w-4" /></div>

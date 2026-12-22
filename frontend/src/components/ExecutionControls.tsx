@@ -4,12 +4,12 @@ import { Card, CardContent } from './ui/card'
 import { TestDataPicker, type TestData } from './TestDataPicker'
 import { Button } from './ui/button'
 import { Play, Square, ListVideo, RotateCcw, Info, ArrowUp } from 'lucide-react'
-import { RunConfig } from '../types'
+import { Endpoint, RunConfig } from '../types'
 import { RunStatus } from './LiveMonitor'
 import { ModeSelector } from './ModeSelector'
 import { ModeParamsForm, estimateModeDuration } from './ModeParamsForm'
 import { buildRunPayload } from '../lib/modePayload'
-import { TestMode, ModeParams, LoadParams, ScenarioParams, MODE_INFO } from '../types/testModes'
+import { TestMode, ModeParams, LoadParams, MODE_INFO } from '../types/testModes'
 import {
   defaultModeParams,
   loadTestModePreferences,
@@ -69,7 +69,7 @@ interface Props {
   onRunAll: (mode: TestMode, params: ModeParams['params']) => void
   onStop: () => void
   selectedTestId?: string | null
-  selectedTargetType?: 'api' | 'web'
+  selectedTargetType?: Endpoint['target_type']
   scenarioBusy?: boolean
   /** Set while another project's run occupies the app; explains why Run is off. */
   blockedReason?: string | null

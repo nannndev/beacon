@@ -27,7 +27,7 @@ import { KVEditor } from './KVEditor'
 import { PayloadEditor } from './PayloadEditor'
 import { JsonCodeEditor } from './JsonCodeEditor'
 import { toast } from './ui/toast'
-import { TestConfig, Endpoint, type RequestOptions } from '../types'
+import { TestConfig, Endpoint, type MockExample, type RequestOptions } from '../types'
 import { api, type SendRecord, type SendResponse } from '../lib/api'
 import { CodeSnippetDialog } from './dialogs/CodeSnippetDialog'
 import { CurlImportDialog } from './dialogs/CurlImportDialog'
@@ -1404,7 +1404,7 @@ export default function EndpointEditor({ testId, config, projectId, currentProje
               {form.mock_response?.enabled && (
                 <div className="space-y-4 border-t border-border pt-3">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {(form.mock_response.examples?.length ? form.mock_response.examples : [{ name: String(form.mock_response.status || 200), status: form.mock_response.status || 200 }]).map((example, index) => {
+                    {(form.mock_response.examples?.length ? form.mock_response.examples : [{ name: String(form.mock_response.status || 200), status: form.mock_response.status || 200 }]).map((example: Pick<MockExample, 'name' | 'status'>, index: number) => {
                       const selected = (form.mock_response?.active ?? 0) === index || (!form.mock_response?.examples?.length && index === 0)
                       return (
                         <button

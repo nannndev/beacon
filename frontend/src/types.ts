@@ -60,6 +60,15 @@ export interface RequestOptions {
   client_key?: string
 }
 
+export interface EndpointAssertion {
+  type: string
+  op?: string
+  value?: unknown
+  value_type?: 'string' | 'number' | 'boolean' | 'null'
+  name?: string
+  path?: string
+}
+
 export interface Endpoint {
   id: string
   name: string
@@ -83,14 +92,7 @@ export interface Endpoint {
    *  time so they can come from `{{variables}}`. */
   auth?: EndpointAuth | null
   run_config?: RunConfig | null
-  assertions?: Array<{
-    type: string
-    op?: string
-    value?: unknown
-    value_type?: 'string' | 'number' | 'boolean' | 'null'
-    name?: string
-    path?: string
-  }>
+  assertions?: EndpointAssertion[]
   mock_response?: MockResponse | null
   request_options?: RequestOptions
 }
@@ -256,6 +258,9 @@ export interface SharingStatus {
     device_name: string
     role: 'viewer' | 'editor'
     device_ip?: string | null
+    app_version?: string | null
+    platform?: string | null
+    protocol?: number | null
     created_at: string
     last_seen_at: string
   }>

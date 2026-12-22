@@ -133,7 +133,7 @@ export function ExportDialog({ open, onOpenChange, project, config, initialForma
     api
       .exportProject(project.id, includeSecrets)
       .then((data) => {
-        if (!cancelled) setEnvelope(data as ExportedProjectEnvelope)
+        if (!cancelled) setEnvelope(data)
       })
       .catch(() => {
         if (!cancelled) setEnvelope(buildFallbackEnvelope(project, config, includeSecrets))

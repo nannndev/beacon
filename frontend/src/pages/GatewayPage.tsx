@@ -24,6 +24,7 @@ import {
   X,
   XCircle,
   Zap,
+  type LucideIcon,
 } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
@@ -53,6 +54,13 @@ interface Props {
 }
 
 export type GatewayTab = 'providers' | 'keys' | 'quickstart' | 'playground' | 'usage'
+
+interface GatewayTabItem {
+  id: GatewayTab
+  label: string
+  icon: LucideIcon
+  badge?: number
+}
 
 const fmt = (n: number) => n.toLocaleString()
 
@@ -151,6 +159,14 @@ export function GatewayPage({ onBack, onCreateTestRequest }: Props) {
     setTab('playground')
   }
 
+  const tabItems: GatewayTabItem[] = [
+    { id: 'providers', label: 'Providers & Combos', icon: Plug, badge: connectedProvidersCount || undefined },
+    { id: 'keys', label: 'Virtual Keys', icon: KeyRound, badge: keys.length || undefined },
+    { id: 'quickstart', label: 'Quickstart', icon: Terminal },
+    { id: 'playground', label: 'Playground', icon: Play },
+    { id: 'usage', label: 'Usage & Logs', icon: Activity, badge: stats?.requests || undefined },
+  ]
+
   return (
     <div className="flex h-full min-h-0 flex-col text-foreground">
       {/* Persistent Header */}
@@ -215,15 +231,7 @@ export function GatewayPage({ onBack, onCreateTestRequest }: Props) {
 
         {/* Tab Navigation */}
         <div className="flex items-center gap-1 px-4 overflow-x-auto no-scrollbar">
-          {(
-            [
-              { id: 'providers', label: 'Providers & Combos', icon: Plug, badge: connectedProvidersCount || undefined },
-              { id: 'keys', label: 'Virtual Keys', icon: KeyRound, badge: keys.length || undefined },
-              { id: 'quickstart', label: 'Quickstart', icon: Terminal },
-              { id: 'playground', label: 'Playground', icon: Play },
-              { id: 'usage', label: 'Usage & Logs', icon: Activity, badge: stats?.requests || undefined },
-            ] as const
-          ).map((item) => {
+          {tabItems.map((item) => {
             const Icon = item.icon
             const active = tab === item.id
             return (

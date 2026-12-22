@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Activity, Search, Trash2 } from 'lucide-react'
+import { Search, Trash2 } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Card } from '../ui/card'
 import { Input } from '../ui/input'
