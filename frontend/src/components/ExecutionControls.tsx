@@ -70,6 +70,8 @@ interface Props {
   selectedTestId?: string | null
   selectedTargetType?: 'api' | 'web'
   scenarioBusy?: boolean
+  /** Set while another project's run occupies the app; explains why Run is off. */
+  blockedReason?: string | null
   testData?: TestData | null
   onTestDataChange?: (value: TestData | null) => void
 }
@@ -78,7 +80,7 @@ interface Props {
 
 export function ExecutionControls({
   settings, onChange, status, selectedName, hasSelection, endpointCount,
-  overrideEnabled, onToggleOverride, onRun, onRunAll, onStop, selectedTestId, selectedTargetType = 'api', scenarioBusy = false,
+  overrideEnabled, onToggleOverride, onRun, onRunAll, onStop, selectedTestId, selectedTargetType = 'api', scenarioBusy = false, blockedReason = null,
   testData = null, onTestDataChange,
 }: Props) {
   const running = status === 'running' || scenarioBusy
@@ -131,6 +133,8 @@ export function ExecutionControls({
   // Why the Run button is disabled, surfaced as its tooltip and an inline hint.
   const runDisabledReason = running
     ? 'A run is already in progress'
+    : blockedReason
+    ? blockedReason
     : !hasSelection
     ? mode === 'scenario'
       ? 'Select an API or Web endpoint in the list first'
@@ -188,7 +192,9 @@ export function ExecutionControls({
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
             <div>
               <div className="text-[10px] text-muted-foreground">
-                {mode === 'scenario'
+                {blockedReason
+                  ? <span className="text-amber-600 dark:text-amber-400">{blockedReason}</span>
+                  : mode === 'scenario'
                   ? hasSelection
                     ? <><span>Selected: </span><span className="text-foreground font-medium">{selectedName}</span><span className={`ml-1 rounded px-1 py-0.5 font-mono text-[9px] ${selectedTargetType === 'web' ? 'bg-cyan-500/10 text-cyan-400' : 'bg-blue-500/10 text-blue-400'}`}>{selectedTargetType.toUpperCase()}</span></>
                     : <span className="inline-flex items-center gap-1 text-amber-500"><ArrowUp className="h-3 w-3" aria-hidden="true" />Select an API or Web endpoint in the list to run</span>
@@ -226,7 +232,7 @@ export function ExecutionControls({
             {mode !== 'scenario' ? (
               <Button
                 onClick={handleRunAll}
-                disabled={endpointCount === 0 || running}
+                disabled={endpointCount === 0 || running || Boolean(blockedReason)}
                 size="sm"
                 variant="outline"
                 className="h-8 gap-1.5"
@@ -237,7 +243,7 @@ export function ExecutionControls({
             ) : (
               <Button
                 onClick={handleRunAll}
-                disabled={endpointCount === 0 || running}
+                disabled={endpointCount === 0 || running || Boolean(blockedReason)}
                 size="sm"
                 variant="outline"
                 className="h-8 gap-1.5"
@@ -248,7 +254,7 @@ export function ExecutionControls({
             )}
             <Button
               onClick={handleRun}
-              disabled={!hasSelection || running}
+              disabled={!hasSelection || running || Boolean(blockedReason)}
               size="sm"
               title={runTitle}
               className="h-8 gap-1.5 bg-emerald-600 hover:bg-emerald-600/90 text-white"

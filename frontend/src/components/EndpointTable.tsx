@@ -46,6 +46,8 @@ interface Props {
   selectedId: string | null
   runningTestId: string | null
   runStatus: RunStatus
+  /** A run is active somewhere, so another one cannot start. */
+  runDisabled?: boolean
   onSelect: (id: string) => void
   onNew: () => void
   onNewFolder?: () => void
@@ -113,6 +115,7 @@ export function EndpointTable({
   selectedId,
   runningTestId,
   runStatus,
+  runDisabled = false,
   onSelect,
   onNew,
   onNewFolder,
@@ -466,6 +469,7 @@ export function EndpointTable({
                         selectedId={selectedId}
                         runningTestId={runningTestId}
                         runStatus={runStatus}
+                        runDisabled={runDisabled}
                         expandedFolders={expandedFolders}
                         onToggleFolder={toggleFolder}
                         onSelect={onSelect}
@@ -575,7 +579,7 @@ export function EndpointTable({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                       {onRunAll && (
-                        <Button size="sm" variant="secondary" className="w-full text-xs" onClick={onRunAll}>
+                        <Button size="sm" variant="secondary" className="w-full text-xs" onClick={onRunAll} disabled={runDisabled}>
                           Run All Requests
                         </Button>
                       )}
@@ -730,7 +734,7 @@ export function EndpointTable({
                               size="sm"
                               className="gap-1 bg-emerald-600 hover:bg-emerald-600/90 text-white"
                               onClick={() => onRunRow(test.id)}
-                              disabled={runStatus === 'running'}
+                              disabled={runDisabled}
                             >
                               {running ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

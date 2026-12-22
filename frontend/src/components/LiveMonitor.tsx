@@ -9,11 +9,8 @@ import { OperationsChart } from './OperationsChart'
 import { bucketBySecond } from '../lib/chartMath'
 import { Sparkline } from './charts/Sparkline'
 import {
-  appendBounded,
-  deriveInstantRps,
   percentile,
   type ChartPoint,
-  type StatsSnapshot,
 } from './liveMonitorMetrics'
 import { RunResponse } from '../types'
 import { Copy, Check, Play, Pause, Download, ChevronDown, History, Loader2 } from 'lucide-react'
@@ -50,6 +47,7 @@ interface Props {
   maxRequests?: number
   runQueue?: RunQueueProgress | null
   runningName?: string
+  chartPoints: ChartPoint[]
   onStop: () => void
   onClear: () => void
   onViewHistory?: () => void
@@ -62,7 +60,7 @@ const statusBadge: Record<RunStatus, { label: string; className: string }> = {
   stopped:  { label: 'Stopped',   className: 'bg-yellow-500/15 text-yellow-600 dark:text-yellow-400' },
 }
 
-export default function LiveMonitor({ logs, responses, stats, status, maxRequests, runQueue, runningName, onStop, onClear, onViewHistory }: Props) {
+export default function LiveMonitor({ logs, responses, chartPoints, stats, status, maxRequests, runQueue, runningName, onStop, onClear, onViewHistory }: Props) {
   const logRef = useRef<HTMLDivElement>(null)
   const responsesListRef = useRef<HTMLDivElement>(null)
   const exportRef = useRef<HTMLDivElement>(null)
@@ -73,9 +71,7 @@ export default function LiveMonitor({ logs, responses, stats, status, maxRequest
   const [liveElapsed, setLiveElapsed] = useState(0)
   const [logFilter, setLogFilter] = useState<LogFilter>('all')
   const [showExportMenu, setShowExportMenu] = useState(false)
-  const [chartPoints, setChartPoints] = useState<ChartPoint[]>([])
   const [chartExpanded, setChartExpanded] = useState(false)
-  const previousSnapshotRef = useRef<StatsSnapshot | null>(null)
 
   const { exportRun, exporting } = useExport()
 
@@ -104,36 +100,6 @@ export default function LiveMonitor({ logs, responses, stats, status, maxRequest
     const id = setInterval(() => setLiveElapsed((s) => s + 1), 1000)
     return () => clearInterval(id)
   }, [status]) // reset when status changes
-
-  // Reset chart history when a new run starts.
-  useEffect(() => {
-    if (status === 'running') {
-      setChartPoints([])
-      previousSnapshotRef.current = null
-    }
-  }, [status])
-
-  // Append a bounded chart point as attempts advance.
-  useEffect(() => {
-    const last = stats.latency_ms?.last
-    const elapsed = stats.elapsed_s
-    if (status !== 'running' || stats.attempts <= 0 || last == null || elapsed == null) return
-
-    const current: StatsSnapshot = { attempts: stats.attempts, elapsed_s: elapsed }
-    const previous = previousSnapshotRef.current
-    const instantRps = previous ? deriveInstantRps(previous, current) : (stats.rps ?? 0)
-    previousSnapshotRef.current = current
-    if (instantRps == null || !Number.isFinite(last) || last < 0) return
-
-    setChartPoints((history) => appendBounded(history, {
-      attempt: stats.attempts,
-      elapsed,
-      latency: last,
-      rps: instantRps,
-      errorRate: stats.attempts > 0 ? ((stats.errors + stats.rate_limited) / stats.attempts) * 100 : 0,
-      errorCount: stats.errors + stats.rate_limited,
-    }, 3600))
-  }, [stats.attempts, stats.elapsed_s, stats.latency_ms?.last, stats.rps, stats.errors, stats.rate_limited, status])
 
   const selected = responses.find((r) => r.attempt === selectedAttempt) ?? null
   const successRate = stats.attempts > 0 ? Math.round((stats.success / stats.attempts) * 100) : 0
