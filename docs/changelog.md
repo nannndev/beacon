@@ -11,7 +11,7 @@ tags and installers published in [GitHub Releases](https://github.com/nannndev/b
 ### Added
 
 - **Parallel runs across projects**: Each project can have its own load test or scenario in progress at the same time, with separate results and **Stop**.
-- **Active run bar**: While runs are in progress, every screen shows which endpoint is running and in which project, with **Open**, **Stop**, and **Stop all**. The project list marks the running project and runs that ended while you were elsewhere.
+- **Runs in the project list**: The sidebar marks every project with a run in progress. Hover over it to see the endpoint, progress, and errors, view its results, or stop it. Projects whose run ended while you were elsewhere are marked too.
 - **Results panel**: Live monitor, Scenario, and Response are now tabs in a resizable panel under the endpoint list, so results are visible as soon as a run starts.
 - **Run in a chosen project**: `/run`, `/send`, `/scenario/start`, and `/history/groups` accept optional `project_id` and `environment_id`. Without them the active project is used, as before.
 

@@ -10,7 +10,6 @@ import { EndpointTable } from './components/EndpointTable'
 import { ExecutionControls, ExecSettings, DEFAULT_SETTINGS, settingsToConfig, configToSettings } from './components/ExecutionControls'
 import { ResultsPanel, type ResultsTab } from './components/ResultsPanel'
 import { usePersistentState } from './hooks/usePersistentState'
-import { RunBar } from './components/RunBar'
 import LiveMonitor from './components/LiveMonitor'
 import EndpointEditor from './components/EndpointEditor'
 import { ProjectDialog } from './components/dialogs/ProjectDialog'
@@ -1085,7 +1084,12 @@ function App() {
     </>
   )
 
-  const runBar = <RunBar runs={activeRuns} onOpen={(active) => void openRun(active)} onStop={(active) => void stopRun(active)} />
+  // Announces runs starting and ending on every screen; the sidebar shows them.
+  const runStatus = (
+    <div role="status" className="sr-only">
+      {activeRuns.map((active) => `${active.name} is ${active.stopping ? 'stopping' : 'running'} in ${active.projectName}`).join('. ')}
+    </div>
+  )
 
   if (showIntro) {
     return <Onboarding onGetStarted={finishIntro} />
@@ -1097,16 +1101,14 @@ function App() {
 
   if (appView.view === 'history') {
     return (
-      <div className="app-surface animate-fade-in flex h-screen flex-col text-foreground">
+      <div className="app-surface animate-fade-in h-screen text-foreground">
         <WorkspaceTraceBackground />
-        {runBar}
-        <div className="min-h-0 flex-1">
+        {runStatus}
         <HistoryPage
           projectId={currentProjectId}
           initialRunId={appView.runId}
           onBack={appView.openWorkspace}
         />
-        </div>
         {agentOverlay}
       </div>
     )
@@ -1114,12 +1116,10 @@ function App() {
 
   if (appView.view === 'mcp') {
     return (
-      <div className="app-surface animate-fade-in flex h-screen flex-col text-foreground">
+      <div className="app-surface animate-fade-in h-screen text-foreground">
         <WorkspaceTraceBackground />
-        {runBar}
-        <div className="min-h-0 flex-1">
+        {runStatus}
         <McpPage onBack={appView.openWorkspace} />
-        </div>
         {agentOverlay}
       </div>
     )
@@ -1127,12 +1127,10 @@ function App() {
 
   if (appView.view === 'gateway') {
     return (
-      <div className="app-surface animate-fade-in flex h-screen flex-col text-foreground">
+      <div className="app-surface animate-fade-in h-screen text-foreground">
         <WorkspaceTraceBackground />
-        {runBar}
-        <div className="min-h-0 flex-1">
+        {runStatus}
         <GatewayPage onBack={appView.openWorkspace} onCreateTestRequest={createGatewayTestRequest} />
-        </div>
         {agentOverlay}
       </div>
     )
@@ -1140,10 +1138,9 @@ function App() {
 
   if (appView.view === 'security') {
     return (
-      <div className="app-surface animate-fade-in flex h-screen flex-col text-foreground">
+      <div className="app-surface animate-fade-in h-screen text-foreground">
         <WorkspaceTraceBackground />
-        {runBar}
-        <div className="min-h-0 flex-1">
+        {runStatus}
         <SecurityPage
           onBack={appView.openWorkspace}
           defaultTargetUrl={config.base_url || ''}
@@ -1151,7 +1148,6 @@ function App() {
           currentProjectId={currentProjectId}
           currentEndpoints={config.tests || []}
         />
-        </div>
         {agentOverlay}
       </div>
     )
@@ -1159,22 +1155,19 @@ function App() {
 
   if (appView.view === 'cli') {
     return (
-      <div className="app-surface animate-fade-in flex h-screen flex-col text-foreground">
+      <div className="app-surface animate-fade-in h-screen text-foreground">
         <WorkspaceTraceBackground />
-        {runBar}
-        <div className="min-h-0 flex-1">
+        {runStatus}
         <CliPage onBack={appView.openWorkspace} />
-        </div>
         {agentOverlay}
       </div>
     )
   }
 
   return (
-    <div className="app-surface flex h-screen flex-col text-foreground">
+    <div className="app-surface flex h-screen text-foreground">
       <WorkspaceTraceBackground />
-      {runBar}
-      <div className="flex min-h-0 flex-1">
+      {runStatus}
       <Sidebar
         projects={projects}
         currentProjectId={currentProjectId}
@@ -1182,7 +1175,9 @@ function App() {
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => { localStorage.setItem('sidebar_collapsed', String(!c)); return !c })}
         onSwitchProject={(id) => void switchProject(id)}
-        runningProjectIds={activeRuns.map((active) => active.projectId)}
+        activeRuns={activeRuns}
+        onOpenRun={(active) => void openRun(active)}
+        onStopRun={(active) => void stopRun(active)}
         unseenOutcomes={unseenOutcomes}
         onReorderProjects={(projectIds) => void reorderProjects(projectIds)}
         onNewProject={() => setShowProjectDialog(true)}
@@ -1373,8 +1368,6 @@ function App() {
             ]}
           />
         )}
-      </div>
-
       </div>
 
       {/* Dialogs */}

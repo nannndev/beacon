@@ -239,7 +239,7 @@ export default function LiveMonitor({ logs, responses, chartPoints, stats, statu
           <Metric
             label="Attempts"
             value={stats.attempts.toLocaleString()}
-            sub={`${displayElapsed}s elapsed`}
+            sub={`${Number(displayElapsed.toFixed(1))}s elapsed`}
           />
           <Metric
             label="Success rate"

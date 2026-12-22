@@ -5,7 +5,8 @@ import { Project, TestConfig } from '../types'
 import { BrandMark } from './BrandMark'
 import { useAppVersion } from '../hooks/useAppVersion'
 import { cn } from '@/lib/utils'
-import type { RunOutcome } from '../lib/runSession'
+import { ProjectRunHover } from './ProjectRunHover'
+import type { ActiveRun, RunOutcome } from '../lib/runSession'
 
 interface Props {
   projects: Project[]
@@ -27,8 +28,10 @@ interface Props {
   onOpenGateway?: () => void
   onOpenSecurity?: () => void
   onOpenHistory: () => void
-  /** Projects with a run in progress. */
-  runningProjectIds?: string[]
+  /** Runs in progress, at most one per project. */
+  activeRuns: ActiveRun[]
+  onOpenRun: (run: ActiveRun) => void
+  onStopRun: (run: ActiveRun) => void
   /** Runs that ended while their project was not open. */
   unseenOutcomes?: Record<string, RunOutcome>
   activeView?: 'workspace' | 'history' | 'mcp' | 'cli' | 'gateway' | 'security'
@@ -51,7 +54,7 @@ function RunMark({ running, outcome, compact = false }: { running: boolean; outc
     <span
       role="img"
       aria-label={mark.label}
-      title={mark.label}
+      title={running ? undefined : mark.label}
       className={cn('shrink-0', mark.className, compact && 'absolute -right-1 -top-1 rounded-full bg-background p-0.5')}
     >
       <Icon className={cn('h-3.5 w-3.5', running && 'animate-spin motion-reduce:animate-none')} />
@@ -65,7 +68,7 @@ export function Sidebar({
   onSwitchProject, onNewProject, onJoinProject, onAddSampleProject, sampleProjectExists, sampleProjectBusy,
   onGlobalVars, onNewEndpoint,
   onOpenMcp, onOpenCli, onOpenGateway, onOpenSecurity, onOpenHistory, activeView = 'workspace',
-  runningProjectIds = [], unseenOutcomes = {},
+  activeRuns, onOpenRun, onStopRun, unseenOutcomes = {},
 }: Props) {
   const version = useAppVersion()
   const [draggedProjectId, setDraggedProjectId] = useState<string | null>(null)
@@ -167,22 +170,24 @@ export function Sidebar({
         <div className="flex-1 w-full overflow-auto flex flex-col items-center gap-1 px-1">
           {projects.map((p) => {
             const active = p.id === currentProjectId
+            const run = activeRuns.find((item) => item.projectId === p.id)
             return (
-              <button
-                key={p.id}
-                data-project-drop-id={p.id}
-                onPointerDown={(event) => startProjectPointer(event, p.id)}
-                onClick={() => onSwitchProject(p.id)}
-                title={p.name}
-                aria-label={p.name}
-                className={`relative h-9 w-9 cursor-grab rounded-lg text-xs font-semibold uppercase transition-all flex items-center justify-center active:scale-95 ${projectDropClass(p.id)} ${draggedProjectId === p.id ? 'opacity-40' : ''} ${
-                  active ? 'bg-primary text-primary-foreground shadow-sm animate-nav-pop' : 'hover:bg-muted text-muted-foreground'
-                }`}
-              >
-                {active && <span className="absolute -left-1.5 h-5 w-1 rounded-full bg-cyan-400" />}
-                {p.name.trim().charAt(0) || '?'}
-                <RunMark running={runningProjectIds.includes(p.id)} outcome={unseenOutcomes[p.id]} compact />
-              </button>
+              <ProjectRunHover key={p.id} run={run} onOpen={onOpenRun} onStop={onStopRun}>
+                <button
+                  data-project-drop-id={p.id}
+                  onPointerDown={(event) => startProjectPointer(event, p.id)}
+                  onClick={() => onSwitchProject(p.id)}
+                  title={run ? undefined : p.name}
+                  aria-label={p.name}
+                  className={`relative h-9 w-9 cursor-grab rounded-lg text-xs font-semibold uppercase transition-all flex items-center justify-center active:scale-95 ${projectDropClass(p.id)} ${draggedProjectId === p.id ? 'opacity-40' : ''} ${
+                    active ? 'bg-primary text-primary-foreground shadow-sm animate-nav-pop' : 'hover:bg-muted text-muted-foreground'
+                  }`}
+                >
+                  {active && <span className="absolute -left-1.5 h-5 w-1 rounded-full bg-cyan-400" />}
+                  {p.name.trim().charAt(0) || '?'}
+                  <RunMark running={Boolean(run)} outcome={unseenOutcomes[p.id]} compact />
+                </button>
+              </ProjectRunHover>
             )
           })}
         </div>
@@ -242,29 +247,31 @@ export function Sidebar({
         )}
         {projects.map((p) => {
           const active = p.id === currentProjectId
+          const run = activeRuns.find((item) => item.projectId === p.id)
           return (
-            <button
-              key={p.id}
-              data-project-drop-id={p.id}
-              onPointerDown={(event) => startProjectPointer(event, p.id)}
-              onClick={() => onSwitchProject(p.id)}
-              className={`group relative flex w-full cursor-grab items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors active:scale-[0.99] ${projectDropClass(p.id)} ${draggedProjectId === p.id ? 'opacity-40' : ''} ${
-                active ? 'bg-cyan-500/10 text-foreground font-semibold ring-1 ring-inset ring-cyan-500/25 animate-nav-pop' : 'text-foreground hover:bg-muted'
-              }`}
-            >
-              {active && <span className="absolute bottom-1.5 left-0 top-1.5 w-0.5 rounded-r-full bg-cyan-400" />}
-              <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted-foreground/40 opacity-0 transition-opacity group-hover:opacity-100" />
-              <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded text-[10px] font-bold uppercase ${
-                active ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300' : 'bg-muted text-muted-foreground group-hover:text-foreground'
-              }`}>
-                {p.name.trim().charAt(0) || '?'}
-              </span>
-              <span className="min-w-0 flex-1 truncate leading-tight">{p.name}</span>
-              <RunMark running={runningProjectIds.includes(p.id)} outcome={unseenOutcomes[p.id]} />
-              {active && (
-                <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{config.tests.length}</span>
-              )}
-            </button>
+            <ProjectRunHover key={p.id} run={run} onOpen={onOpenRun} onStop={onStopRun}>
+              <button
+                data-project-drop-id={p.id}
+                onPointerDown={(event) => startProjectPointer(event, p.id)}
+                onClick={() => onSwitchProject(p.id)}
+                className={`group relative flex w-full cursor-grab items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors active:scale-[0.99] ${projectDropClass(p.id)} ${draggedProjectId === p.id ? 'opacity-40' : ''} ${
+                  active ? 'bg-cyan-500/10 text-foreground font-semibold ring-1 ring-inset ring-cyan-500/25 animate-nav-pop' : 'text-foreground hover:bg-muted'
+                }`}
+              >
+                {active && <span className="absolute bottom-1.5 left-0 top-1.5 w-0.5 rounded-r-full bg-cyan-400" />}
+                <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted-foreground/40 opacity-0 transition-opacity group-hover:opacity-100" />
+                <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded text-[10px] font-bold uppercase ${
+                  active ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300' : 'bg-muted text-muted-foreground group-hover:text-foreground'
+                }`}>
+                  {p.name.trim().charAt(0) || '?'}
+                </span>
+                <span className="min-w-0 flex-1 truncate leading-tight">{p.name}</span>
+                <RunMark running={Boolean(run)} outcome={unseenOutcomes[p.id]} />
+                {active && (
+                  <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{config.tests.length}</span>
+                )}
+              </button>
+            </ProjectRunHover>
           )
         })}
       </div>
